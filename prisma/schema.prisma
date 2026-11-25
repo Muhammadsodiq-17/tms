@@ -1,0 +1,1246 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── Enums ─────────────────────────
+
+enum Role {
+  OWNER
+  MANAGER
+  DISPATCHER
+  ACCOUNTANT
+  STAFF
+  DRIVER
+  SUPERADMIN
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  BLOCKED
+}
+
+enum Locale {
+  UZ
+  RU
+  EN
+}
+
+enum Currency {
+  UZS
+  USD
+  EUR
+  RUB
+}
+
+enum OrderType {
+  LOCAL
+  INTERNATIONAL
+}
+
+enum OrderStatus {
+  NEW
+  ASSIGNED
+  LOADING
+  IN_TRANSIT
+  DELIVERED
+  INVOICED
+  PAID
+  CANCELLED
+}
+
+enum DocumentType {
+  CMR
+  TTN
+  POD
+  CONTRACT
+  INVOICE
+  CUSTOMS
+  VEHICLE_REGISTRATION
+  DRIVER_LICENSE
+  INSURANCE
+  OTHER
+}
+
+enum DocumentMode {
+  WARN_ONLY
+  BLOCK_EXPIRED
+  STRICT
+}
+
+enum ExpenseCategory {
+  FUEL
+  TOLL
+  REPAIR
+  SALARY
+  CUSTOMS
+  OTHER
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  VOID
+}
+
+enum PaymentMethod {
+  CASH
+  TRANSFER
+  CARD
+  OTHER
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  EXPIRED
+}
+
+enum MaintenanceType {
+  OIL
+  TIRES
+  INSPECTION
+  REPAIR
+  OTHER
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  SMS
+  PUSH
+  TELEGRAM
+}
+
+enum PermissionArea {
+  ORDERS
+  DRIVERS
+  VEHICLES
+  CLIENTS
+  FINANCE
+  REPORTS
+  DOCUMENTS
+  INVENTORY
+  SCHEDULE
+  CARGO_BOARD
+  ROUTING
+  SETTINGS
+  USERS
+}
+
+enum PermissionAction {
+  VIEW
+  EDIT
+  DELETE
+}
+
+enum AddOnCode {
+  GPS
+  ROUTING
+  ANALYTICS
+  INVENTORY
+  API_ACCESS
+}
+
+enum InviteVia {
+  PHONE
+  EMAIL
+}
+
+enum GpsPointSource {
+  TRACKER
+  DRIVER_PHONE
+}
+
+enum OrderEventType {
+  CREATED
+  STATUS_CHANGE
+  ASSIGNMENT
+  NOTE
+  LOCATION
+  DOCUMENT
+}
+
+enum StockMovementType {
+  IN
+  OUT
+  ADJUSTMENT
+}
+
+enum ImportKind {
+  CLIENTS
+  VEHICLES
+  DRIVERS
+  ORDERS
+  INVENTORY
+}
+
+enum ImportStatus {
+  PENDING
+  VALIDATING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum SmsStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+// ───────────────────────── Tenant root ─────────────────────────
+
+model Company {
+  id                String   @id @default(cuid())
+  name              String
+  legalName         String?
+  tin               String?
+  phone             String?
+  email             String?
+  address           String?
+  city              String?
+  baseCurrency      Currency @default(UZS)
+  defaultLocale     Locale   @default(UZ)
+  timezone          String   @default("Asia/Tashkent")
+  logoKey           String?
+  nextOrderNumber   Int      @default(1)
+  nextInvoiceNumber Int      @default(1)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+
+  users                   User[]
+  rolePermissions         RolePermission[]
+  clients                 Client[]
+  vehicleKinds            VehicleKind[]
+  vehicles                Vehicle[]
+  drivers                 Driver[]
+  cargoCategories         CargoCategory[]
+  cargoVehicleRules       CargoVehicleRule[]
+  orders                  Order[]
+  orderEvents             OrderEvent[]
+  documents               Document[]
+  documentPolicy          DocumentPolicy?
+  expenses                Expense[]
+  fuelLogs                FuelLog[]
+  maintenanceRecords      MaintenanceRecord[]
+  payrollEntries          PayrollEntry[]
+  invoices                Invoice[]
+  invoiceItems            InvoiceItem[]
+  payments                Payment[]
+  exchangeRates           ExchangeRate[]
+  exchangeRateHistory     ExchangeRateHistory[]
+  gpsIntegrations         GpsIntegration[]
+  gpsPoints               GpsPoint[]
+  trackingLinks           TrackingLink[]
+  rateCards               RateCard[]
+  routePlans              RoutePlan[]
+  inventoryItems          InventoryItem[]
+  stockMovements          StockMovement[]
+  subscription            Subscription?
+  subscriptionAddOns      SubscriptionAddOn[]
+  onboardingProgress      OnboardingProgress?
+  tourProgress            TourProgress[]
+  importJobs              ImportJob[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
+  telegramLinks           TelegramLink[]
+  smsLogs                 SmsLog[]
+  auditLogs               AuditLog[]
+
+  @@index([isActive])
+}
+
+// ───────────────────────── Users and permissions ─────────────────────────
+
+model User {
+  id              String     @id @default(cuid())
+  companyId       String? // null only for SUPERADMIN
+  role            Role
+  status          UserStatus @default(PENDING)
+  fullName        String
+  phone           String?    @unique // sign-in identifier; null only while an email-only invite is pending
+  email           String?    @unique
+  passwordHash    String?
+  phoneVerifiedAt DateTime?
+  locale          Locale     @default(UZ)
+  inviteVia       InviteVia?
+  inviteTokenHash String?    @unique // SHA-256 hex of the invite token
+  inviteExpiresAt DateTime?
+  invitedById     String?
+  lastLoginAt     DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  company                 Company?                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invitedBy               User?                    @relation("UserInvites", fields: [invitedById], references: [id], onDelete: SetNull)
+  invitees                User[]                   @relation("UserInvites")
+  driver                  Driver?
+  ordersCreated           Order[]
+  orderEvents             OrderEvent[]
+  documentsUploaded       Document[]
+  paymentsRecorded        Payment[]
+  exchangeRatesUpdated    ExchangeRate[]
+  exchangeRateChanges     ExchangeRateHistory[]
+  trackingLinksCreated    TrackingLink[]
+  importJobs              ImportJob[]
+  tourProgress            TourProgress[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
+  telegramLink            TelegramLink?
+  smsLogs                 SmsLog[]
+  auditLogs               AuditLog[]
+
+  @@index([companyId, role])
+  @@index([companyId, status])
+  @@index([invitedById])
+}
+
+model RolePermission {
+  id        String           @id @default(cuid())
+  companyId String
+  role      Role
+  area      PermissionArea
+  action    PermissionAction
+  allowed   Boolean          @default(false) // OWNER rows are always allowed and rejected on edit (server rule)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, role, area, action])
+  @@index([companyId, role])
+}
+
+// ───────────────────────── Clients ─────────────────────────
+
+model Client {
+  id            String   @id @default(cuid())
+  companyId     String
+  name          String
+  legalName     String?
+  tin           String?
+  contactPerson String?
+  phone         String?
+  email         String?
+  address       String?
+  city          String?
+  country       String   @default("UZ")
+  notes         String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  orders    Order[]
+  invoices  Invoice[]
+  documents Document[]
+  rateCards RateCard[]
+
+  @@unique([companyId, tin])
+  @@index([companyId, name])
+  @@index([companyId, isActive])
+}
+
+// ───────────────────────── Fleet ─────────────────────────
+
+model VehicleKind {
+  id        String   @id @default(cuid())
+  companyId String
+  code      String
+  name      String
+  nameRu    String?
+  nameEn    String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vehicles          Vehicle[]
+  cargoVehicleRules CargoVehicleRule[]
+  rateCards         RateCard[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
+model Vehicle {
+  id               String   @id @default(cuid())
+  companyId        String
+  kindId           String
+  plate            String
+  make             String?
+  model            String?
+  year             Int?
+  vin              String?
+  capacityKg       Int
+  capacityVolumeM3 Decimal? @db.Decimal(10, 2)
+  odometerKm       Int      @default(0)
+  gpsDeviceId      String?
+  isActive         Boolean  @default(true)
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  kind               VehicleKind         @relation(fields: [kindId], references: [id], onDelete: Restrict)
+  orders             Order[]
+  documents          Document[]
+  expenses           Expense[]
+  fuelLogs           FuelLog[]
+  maintenanceRecords MaintenanceRecord[]
+  gpsPoints          GpsPoint[]
+  routePlans         RoutePlan[]
+  stockMovements     StockMovement[]
+
+  @@unique([companyId, plate])
+  @@unique([companyId, gpsDeviceId])
+  @@index([companyId, kindId])
+  @@index([companyId, isActive])
+}
+
+model Driver {
+  id                    String    @id @default(cuid())
+  companyId             String
+  userId                String?   @unique
+  fullName              String
+  phone                 String
+  licenseNumber         String?
+  licenseExpiresAt      DateTime?
+  hireDate              DateTime?
+  payCurrency           Currency  @default(UZS)
+  defaultBasePayMinor   BigInt    @default(0)
+  defaultPerTripPayMinor BigInt   @default(0)
+  isActive              Boolean   @default(true)
+  notes                 String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user           User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  orders         Order[]
+  documents      Document[]
+  expenses       Expense[]
+  fuelLogs       FuelLog[]
+  payrollEntries PayrollEntry[]
+  gpsPoints      GpsPoint[]
+  routePlans     RoutePlan[]
+
+  @@unique([companyId, phone])
+  @@index([companyId, isActive])
+}
+
+// ───────────────────────── Cargo rules ─────────────────────────
+
+model CargoCategory {
+  id             String   @id @default(cuid())
+  companyId      String
+  code           String
+  name           String
+  nameRu         String?
+  nameEn         String?
+  isUnrestricted Boolean  @default(false) // "other": skips CargoVehicleRule check
+  sortOrder      Int      @default(0)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  orders            Order[]
+  cargoVehicleRules CargoVehicleRule[]
+  rateCards         RateCard[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
+model CargoVehicleRule {
+  id              String   @id @default(cuid())
+  companyId       String
+  cargoCategoryId String
+  vehicleKindId   String
+  allowed         Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  cargoCategory CargoCategory @relation(fields: [cargoCategoryId], references: [id], onDelete: Cascade)
+  vehicleKind   VehicleKind   @relation(fields: [vehicleKindId], references: [id], onDelete: Cascade)
+
+  @@unique([cargoCategoryId, vehicleKindId])
+  @@index([companyId, cargoCategoryId])
+  @@index([companyId, vehicleKindId])
+}
+
+// ───────────────────────── Orders ─────────────────────────
+
+model Order {
+  id                 String      @id @default(cuid())
+  companyId          String
+  number             String
+  type               OrderType
+  status             OrderStatus @default(NEW)
+  clientId           String
+  vehicleId          String?
+  driverId           String?
+  cargoCategoryId    String
+  cargoDescription   String
+  weightKg           Int
+  volumeM3           Decimal?    @db.Decimal(10, 2)
+  priceMinor         BigInt
+  currency           Currency
+  originCountry      String      @default("UZ")
+  originCity         String
+  originAddress      String?
+  originLat          Float?
+  originLng          Float?
+  destinationCountry String      @default("UZ")
+  destinationCity    String
+  destinationAddress String?
+  destinationLat     Float?
+  destinationLng     Float?
+  plannedPickupAt    DateTime
+  plannedDeliveryAt  DateTime
+  actualPickupAt     DateTime?
+  actualDeliveryAt   DateTime?
+  borderCrossing     String? // INTERNATIONAL only (validated in service)
+  customsNotes       String? // INTERNATIONAL only
+  cmrNumber          String? // INTERNATIONAL only
+  notes              String?
+  cancelledAt        DateTime?
+  cancelReason       String?
+  createdById        String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client        Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  vehicle       Vehicle?      @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver        Driver?       @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  cargoCategory CargoCategory @relation(fields: [cargoCategoryId], references: [id], onDelete: Restrict)
+  createdBy     User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  events        OrderEvent[]
+  documents     Document[]
+  expenses      Expense[]
+  fuelLogs      FuelLog[]
+  invoiceItems  InvoiceItem[]
+  trackingLinks TrackingLink[]
+  routePlans    RoutePlan[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([companyId, type])
+  @@index([companyId, clientId])
+  @@index([companyId, driverId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, plannedPickupAt])
+  @@index([companyId, cmrNumber])
+}
+
+model OrderEvent {
+  id         String         @id @default(cuid())
+  companyId  String
+  orderId    String
+  type       OrderEventType
+  fromStatus OrderStatus?
+  toStatus   OrderStatus?
+  note       String?
+  lat        Float?
+  lng        Float?
+  actorId    String?
+  createdAt  DateTime       @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, orderId, createdAt])
+  @@index([companyId, createdAt])
+}
+
+// ───────────────────────── Documents ─────────────────────────
+
+model Document {
+  id           String       @id @default(cuid())
+  companyId    String
+  type         DocumentType
+  title        String
+  fileKey      String
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  expiresAt    DateTime?
+  required     Boolean      @default(false)
+  qrToken      String       @unique @default(uuid()) // random v4, used by public verification page
+  orderId      String?
+  vehicleId    String?
+  driverId     String?
+  clientId     String?
+  invoiceId    String?
+  uploadedById String?
+  notes        String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  deletedAt    DateTime?
+
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order      Order?   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  vehicle    Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver     Driver?  @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  client     Client?  @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  invoice    Invoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  uploadedBy User?    @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, type])
+  @@index([companyId, expiresAt])
+  @@index([companyId, orderId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, driverId])
+  @@index([companyId, clientId])
+  @@index([companyId, invoiceId])
+}
+
+model DocumentPolicy {
+  id                  String         @id @default(cuid())
+  companyId           String         @unique
+  mode                DocumentMode   @default(WARN_ONLY)
+  warnDaysBeforeExpiry Int           @default(30)
+  requiredTypes       DocumentType[]
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+// ───────────────────────── Finance: costs ─────────────────────────
+
+model Expense {
+  id          String          @id @default(cuid())
+  companyId   String
+  category    ExpenseCategory
+  amountMinor BigInt
+  currency    Currency
+  incurredAt  DateTime
+  description String?
+  receiptKey  String?
+  orderId     String?
+  vehicleId   String?
+  driverId    String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order             Order?             @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  vehicle           Vehicle?           @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver            Driver?            @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  fuelLog           FuelLog?
+  maintenanceRecord MaintenanceRecord?
+
+  @@index([companyId, incurredAt])
+  @@index([companyId, category])
+  @@index([companyId, orderId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, driverId])
+}
+
+model FuelLog {
+  id         String   @id @default(cuid())
+  companyId  String
+  vehicleId  String
+  driverId   String?
+  orderId    String?
+  liters     Decimal  @db.Decimal(10, 2)
+  totalMinor BigInt
+  currency   Currency
+  odometerKm Int?
+  station    String?
+  fullTank   Boolean  @default(true)
+  filledAt   DateTime
+  expenseId  String?  @unique
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  company Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vehicle Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver  Driver?  @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  order   Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  expense Expense? @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, vehicleId, filledAt])
+  @@index([companyId, filledAt])
+}
+
+model MaintenanceRecord {
+  id                String          @id @default(cuid())
+  companyId         String
+  vehicleId         String
+  type              MaintenanceType
+  description       String?
+  performedAt       DateTime
+  odometerKm        Int?
+  costMinor         BigInt          @default(0)
+  currency          Currency
+  vendor            String?
+  nextDueAt         DateTime?
+  nextDueOdometerKm Int?
+  expenseId         String?         @unique
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vehicle        Vehicle         @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  expense        Expense?        @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  stockMovements StockMovement[]
+
+  @@index([companyId, vehicleId, performedAt])
+  @@index([companyId, nextDueAt])
+}
+
+model PayrollEntry {
+  id               String    @id @default(cuid())
+  companyId        String
+  driverId         String
+  periodStart      DateTime
+  periodEnd        DateTime
+  currency         Currency
+  basePayMinor     BigInt
+  tripCount        Int       @default(0)
+  perTripPayMinor  BigInt    @default(0) // rate per trip
+  deductionsMinor  BigInt    @default(0)
+  netPayMinor      BigInt // snapshot: base + tripCount * perTrip - deductions
+  paidAt           DateTime?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  driver  Driver  @relation(fields: [driverId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, driverId, periodStart, periodEnd])
+  @@index([companyId, periodStart])
+}
+
+// ───────────────────────── Finance: billing ─────────────────────────
+
+model Invoice {
+  id                 String        @id @default(cuid())
+  companyId          String
+  number             String
+  clientId           String
+  status             InvoiceStatus @default(DRAFT)
+  currency           Currency
+  exchangeRateScaled BigInt        @default(1000000) // invoice currency -> base currency, scale 1_000_000, snapshot at issue
+  issueDate          DateTime
+  dueDate            DateTime?
+  subtotalMinor      BigInt
+  taxRateBps         Int           @default(0) // basis points, 1200 = 12%
+  taxMinor           BigInt        @default(0)
+  totalMinor         BigInt
+  notes              String?
+  sentAt             DateTime?
+  voidedAt           DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client    Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  items     InvoiceItem[]
+  payments  Payment[]
+  documents Document[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([companyId, clientId])
+  @@index([companyId, dueDate])
+}
+
+model InvoiceItem {
+  id             String  @id @default(cuid())
+  companyId      String
+  invoiceId      String
+  orderId        String?
+  description    String
+  quantity       Int     @default(1)
+  unitPriceMinor BigInt
+  totalMinor     BigInt
+  sortOrder      Int     @default(0)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  order   Order?  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, invoiceId])
+  @@index([companyId, orderId])
+}
+
+model Payment {
+  id                 String        @id @default(cuid())
+  companyId          String
+  invoiceId          String
+  amountMinor        BigInt // in the currency actually paid
+  currency           Currency
+  exchangeRateScaled BigInt        @default(1000000) // paid currency -> invoice currency, scale 1_000_000
+  appliedMinor       BigInt // amountMinor * exchangeRateScaled / 1_000_000, in invoice currency
+  method             PaymentMethod
+  paidAt             DateTime
+  reference          String?
+  notes              String?
+  recordedById       String?
+  voidedAt           DateTime?
+  createdAt          DateTime      @default(now())
+
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice    Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  recordedBy User?   @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, invoiceId])
+  @@index([companyId, paidAt])
+}
+
+model ExchangeRate {
+  id          String   @id @default(cuid())
+  companyId   String
+  currency    Currency // never equal to company.baseCurrency (service rule)
+  rateScaled  BigInt // base-currency units per 1 unit of currency, times 1_000_000
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  updatedBy User?   @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, currency])
+}
+
+model ExchangeRateHistory {
+  id             String   @id @default(cuid())
+  companyId      String
+  currency       Currency
+  oldRateScaled  BigInt?
+  newRateScaled  BigInt
+  reason         String?
+  changedById    String?
+  changedAt      DateTime @default(now())
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  changedBy User?   @relation(fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, currency, changedAt])
+}
+
+// ───────────────────────── GPS and tracking ─────────────────────────
+
+model GpsIntegration {
+  id           String    @id @default(cuid())
+  companyId    String
+  name         String
+  apiKeyHash   String    @unique // SHA-256 hex; the raw key is shown once and never stored
+  apiKeyPrefix String // first characters of the key, for display only
+  lastUsedAt   DateTime?
+  isActive     Boolean   @default(true)
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  company Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  points  GpsPoint[]
+
+  @@index([companyId, isActive])
+}
+
+model GpsPoint {
+  id            String         @id @default(cuid())
+  companyId     String
+  integrationId String?
+  vehicleId     String?
+  driverId      String?
+  deviceId      String
+  lat           Float
+  lng           Float
+  speed         Float? // km/h
+  heading       Float? // degrees 0-359
+  recordedAt    DateTime
+  receivedAt    DateTime       @default(now())
+  source        GpsPointSource
+
+  company     Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  integration GpsIntegration? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+  vehicle     Vehicle?        @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  driver      Driver?         @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, deviceId, recordedAt])
+  @@index([companyId, deviceId, recordedAt])
+  @@index([companyId, vehicleId, recordedAt])
+  @@index([companyId, driverId, recordedAt])
+}
+
+model TrackingLink {
+  id           String    @id @default(cuid())
+  companyId    String
+  orderId      String
+  token        String    @unique @default(uuid()) // random v4, public link
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  lastViewedAt DateTime?
+  viewCount    Int       @default(0)
+  createdById  String?
+  createdAt    DateTime  @default(now())
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, orderId])
+  @@index([expiresAt])
+}
+
+// ───────────────────────── Pricing and routing ─────────────────────────
+
+model RateCard {
+  id                 String    @id @default(cuid())
+  companyId          String
+  name               String
+  clientId           String?
+  cargoCategoryId    String?
+  vehicleKindId      String?
+  originCountry      String    @default("UZ")
+  originCity         String?
+  destinationCountry String    @default("UZ")
+  destinationCity    String?
+  currency           Currency
+  basePriceMinor     BigInt    @default(0)
+  pricePerKmMinor    BigInt    @default(0)
+  pricePerKgMinor    BigInt    @default(0)
+  minPriceMinor      BigInt    @default(0)
+  validFrom          DateTime?
+  validTo            DateTime?
+  isActive           Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client        Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  cargoCategory CargoCategory? @relation(fields: [cargoCategoryId], references: [id], onDelete: SetNull)
+  vehicleKind   VehicleKind?   @relation(fields: [vehicleKindId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, originCity, destinationCity])
+  @@index([companyId, isActive])
+}
+
+model RoutePlan {
+  id              String   @id @default(cuid())
+  companyId       String
+  title           String
+  orderId         String?
+  vehicleId       String?
+  driverId        String?
+  plannedDate     DateTime
+  stops           Json // ordered list of stops, shape validated by zod in the routing module
+  distanceKm      Decimal? @db.Decimal(10, 2)
+  durationMinutes Int?
+  geometry        Json?
+  provider        String   @default("stub") // "stub" or "live", set by the routing provider that computed it
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order   Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  driver  Driver?  @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, plannedDate])
+  @@index([companyId, orderId])
+  @@index([companyId, vehicleId])
+}
+
+// ───────────────────────── Inventory ─────────────────────────
+
+model InventoryItem {
+  id             String   @id @default(cuid())
+  companyId      String
+  sku            String
+  name           String
+  unit           String   @default("pcs")
+  quantityOnHand Int      @default(0) // maintained only through StockMovement inside one transaction
+  minQuantity    Int      @default(0)
+  unitCostMinor  BigInt   @default(0)
+  currency       Currency
+  location       String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  movements StockMovement[]
+
+  @@unique([companyId, sku])
+  @@index([companyId, isActive])
+}
+
+model StockMovement {
+  id                  String            @id @default(cuid())
+  companyId           String
+  itemId              String
+  type                StockMovementType
+  quantityDelta       Int // signed: IN positive, OUT negative, ADJUSTMENT either
+  unitCostMinor       BigInt?
+  currency            Currency?
+  vehicleId           String?
+  maintenanceRecordId String?
+  note                String?
+  occurredAt          DateTime
+  createdAt           DateTime          @default(now())
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  item              InventoryItem      @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  vehicle           Vehicle?           @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  maintenanceRecord MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, itemId, occurredAt])
+  @@index([companyId, vehicleId])
+}
+
+// ───────────────────────── Plans and subscriptions ─────────────────────────
+
+model Plan {
+  id                 String   @id @default(cuid())
+  code               String   @unique
+  name               String
+  maxVehicles        Int
+  maxUsers           Int?
+  trialDays          Int      @default(14)
+  monthlyPriceMinor  BigInt   @default(0)
+  currency           Currency @default(UZS)
+  includesGps        Boolean  @default(false)
+  includesRouting    Boolean  @default(false)
+  includesAnalytics  Boolean  @default(false)
+  includesInventory  Boolean  @default(false)
+  includesApiAccess  Boolean  @default(false)
+  includesTelegram   Boolean  @default(false)
+  includesSms        Boolean  @default(false)
+  sortOrder          Int      @default(0)
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  subscriptions Subscription[]
+}
+
+model AddOn {
+  id                String    @id @default(cuid())
+  code              AddOnCode @unique
+  name              String
+  monthlyPriceMinor BigInt
+  currency          Currency  @default(UZS)
+  isActive          Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  subscriptionAddOns SubscriptionAddOn[]
+}
+
+model Subscription {
+  id                 String             @id @default(cuid())
+  companyId          String             @unique
+  planId             String
+  status             SubscriptionStatus @default(TRIAL) // TRIAL allows up to plan.maxVehicles
+  trialEndsAt        DateTime?
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  expiredAt          DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  company  Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  plan     Plan                @relation(fields: [planId], references: [id], onDelete: Restrict)
+  addOns   SubscriptionAddOn[]
+
+  @@index([planId])
+  @@index([status, currentPeriodEnd])
+}
+
+model SubscriptionAddOn {
+  id             String    @id @default(cuid())
+  companyId      String
+  subscriptionId String
+  addOnId        String
+  activatedAt    DateTime  @default(now())
+  expiresAt      DateTime?
+
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  addOn        AddOn        @relation(fields: [addOnId], references: [id], onDelete: Restrict)
+
+  @@unique([subscriptionId, addOnId])
+  @@index([companyId])
+  @@index([addOnId])
+}
+
+// ───────────────────────── Onboarding and tours ─────────────────────────
+
+model OnboardingProgress {
+  id             String    @id @default(cuid())
+  companyId      String    @unique
+  completedSteps String[]
+  currentStep    String?
+  dismissedAt    DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model TourProgress {
+  id          String    @id @default(cuid())
+  companyId   String
+  userId      String
+  tourKey     String
+  lastStep    Int       @default(0)
+  completedAt DateTime?
+  dismissedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tourKey])
+  @@index([companyId])
+}
+
+// ───────────────────────── Import ─────────────────────────
+
+model ImportJob {
+  id          String       @id @default(cuid())
+  companyId   String
+  kind        ImportKind
+  status      ImportStatus @default(PENDING)
+  fileKey     String
+  fileName    String
+  mapping     Json?
+  totalRows   Int          @default(0)
+  successRows Int          @default(0)
+  failedRows  Int          @default(0)
+  errors      Json? // per-row error list
+  createdById String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime     @default(now())
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, status])
+  @@index([companyId, createdAt])
+}
+
+// ───────────────────────── Notifications ─────────────────────────
+
+model Notification {
+  id        String              @id @default(cuid())
+  companyId String
+  userId    String
+  channel   NotificationChannel @default(IN_APP)
+  type      String
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime?
+  sentAt    DateTime?
+  createdAt DateTime            @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, userId, createdAt])
+  @@index([userId, readAt])
+}
+
+model NotificationPreference {
+  id        String              @id @default(cuid())
+  companyId String
+  userId    String
+  channel   NotificationChannel
+  enabled   Boolean             @default(true)
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, channel])
+  @@index([companyId])
+}
+
+model TelegramLink {
+  id                 String    @id @default(cuid())
+  companyId          String
+  userId             String    @unique
+  chatId             String? // set when the user completes linking
+  linkTokenHash      String?   @unique // SHA-256 hex of the one-time link token
+  linkTokenExpiresAt DateTime?
+  linkedAt           DateTime?
+  isActive           Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, chatId])
+  @@index([companyId])
+}
+
+model SmsLog {
+  id                String    @id @default(cuid())
+  companyId         String
+  userId            String?
+  toPhone           String
+  templateKey       String // message text is never stored (OTP codes and similar stay out of the database)
+  status            SmsStatus @default(QUEUED)
+  provider          String // "stub" or "live"
+  providerMessageId String?
+  errorMessage      String?
+  sentAt            DateTime?
+  createdAt         DateTime  @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([companyId, status])
+}
+
+// ───────────────────────── Audit ─────────────────────────
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  companyId  String? // null only for platform-level SUPERADMIN actions
+  actorId    String?
+  actorRole  Role?
+  action     String
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  actor   User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([companyId, entityType, entityId])
+  @@index([actorId])
+}

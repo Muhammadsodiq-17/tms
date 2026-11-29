@@ -1,0 +1,193 @@
+import type { AppLocale } from "./locales";
+
+const uz = {
+  "settings.nav.label": "Sozlamalar bo'limlari",
+  "settings.nav.cargoRules": "Yuk va transport mosligi",
+  "settings.nav.documentControl": "Hujjat nazorati",
+  "cargo.title": "Yuk va transport mosligi",
+  "cargo.subtitle":
+    "Qaysi yuk toifasini qaysi transport turi tashiy olishini belgilang. «Cheklovsiz» toifa istalgan transportda tashiladi.",
+  "cargo.col.category": "Yuk toifasi",
+  "cargo.unrestricted": "Cheklovsiz",
+  "cargo.anyVehicle": "Istalgan transport turi mumkin",
+  "cargo.archived": "Arxivda",
+  "cargo.cell.allowed": "{category} → {kind}: mumkin",
+  "cargo.cell.denied": "{category} → {kind}: mumkin emas",
+  "cargo.reset": "Standart qoidalarga qaytarish",
+  "cargo.reset.confirm":
+    "Standart toifalar va turlar uchun qoidalar boshlang'ich holatga qaytariladi. O'zingiz qo'shgan toifa va turlar o'zgarmaydi.",
+  "cargo.reset.yes": "Ha, qaytarish",
+  "cargo.cancel": "Bekor qilish",
+  "cargo.readonly": "Faqat ko'rish: qoidalarni o'zgartirishga ruxsatingiz yo'q.",
+  "cargo.empty.title": "Jadval bo'sh",
+  "cargo.empty.text": "Avval yuk toifalari va transport turlari bo'lishi kerak.",
+  "docs.title": "Hujjat nazorati",
+  "docs.subtitle": "Haydovchi yoki transport reysga biriktirilganda majburiy hujjatlar tekshiriladi.",
+  "docs.today": "Bugungi holat: {date}",
+  "docs.drivers": "Haydovchilar",
+  "docs.vehicles": "Transport",
+  "docs.count.total": "Jami",
+  "docs.count.ready": "Tayyor",
+  "docs.count.expired": "Muddati o'tgan",
+  "docs.count.missing": "Hujjat yo'q",
+  "docs.count.noExpiry": "Muddati kiritilmagan",
+  "docs.mode.title": "Tekshiruv rejimi",
+  "docs.mode.WARN_ONLY": "Faqat ogohlantirish",
+  "docs.mode.WARN_ONLY.text": "Muammolar ko'rsatiladi, lekin biriktirish hech qachon bloklanmaydi.",
+  "docs.mode.BLOCK_EXPIRED": "Muddati o'tganini bloklash",
+  "docs.mode.BLOCK_EXPIRED.text":
+    "Majburiy hujjat muddati o'tgan bo'lsa, biriktirish bloklanadi. Qolgan muammolar ogohlantirish bo'ladi.",
+  "docs.mode.STRICT": "Qat'iy",
+  "docs.mode.STRICT.text":
+    "Majburiy hujjat yo'q, muddati kiritilmagan yoki reys tugashidan oldin tugasa ham biriktirish bloklanadi.",
+  "docs.warnDays": "Oldindan ogohlantirish (kun)",
+  "docs.requiredTypes": "Majburiy hujjatlar",
+  "docs.type.DRIVER_LICENSE": "Haydovchilik guvohnomasi",
+  "docs.type.VEHICLE_REGISTRATION": "Texnik pasport",
+  "docs.type.INSURANCE": "Sug'urta",
+  "docs.save": "Saqlash",
+  "docs.saving": "Saqlanmoqda…",
+  "docs.saved": "Saqlandi.",
+  "docs.readonly": "Faqat ko'rish: rejimni o'zgartirishga ruxsatingiz yo'q.",
+  "apiError.CARGO_VEHICLE_INCOMPATIBLE": "Bu yuk toifasini ushbu transport turi tashiy olmaydi.",
+  "apiError.DOCUMENTS_BLOCKED": "Majburiy hujjatlar muammosi tufayli biriktirib bo'lmaydi.",
+  "apiError.CATEGORY_NOT_FOUND": "Yuk toifasi topilmadi.",
+  "apiError.KIND_NOT_FOUND": "Transport turi topilmadi.",
+  "apiError.CATEGORY_UNRESTRICTED": "Cheklovsiz toifa uchun qoidalar kerak emas.",
+  "apiError.DUPLICATE_CELL": "Bir xil katak ikki marta yuborildi.",
+  "apiError.CODE_IN_USE": "Bu kod allaqachon mavjud.",
+  "apiError.INVALID_WINDOW": "Reys sanalari noto'g'ri.",
+} as const;
+
+export type ComplianceMessageKey = keyof typeof uz;
+
+const ru: Record<ComplianceMessageKey, string> = {
+  "settings.nav.label": "Разделы настроек",
+  "settings.nav.cargoRules": "Совместимость груза и транспорта",
+  "settings.nav.documentControl": "Контроль документов",
+  "cargo.title": "Совместимость груза и транспорта",
+  "cargo.subtitle":
+    "Отметьте, какие типы транспорта могут перевозить каждую категорию груза. Категория «Без ограничений» перевозится любым транспортом.",
+  "cargo.col.category": "Категория груза",
+  "cargo.unrestricted": "Без ограничений",
+  "cargo.anyVehicle": "Подходит любой тип транспорта",
+  "cargo.archived": "В архиве",
+  "cargo.cell.allowed": "{category} → {kind}: можно",
+  "cargo.cell.denied": "{category} → {kind}: нельзя",
+  "cargo.reset": "Вернуть стандартные правила",
+  "cargo.reset.confirm":
+    "Правила для стандартных категорий и типов вернутся к исходным. Добавленные вами категории и типы не изменятся.",
+  "cargo.reset.yes": "Да, вернуть",
+  "cargo.cancel": "Отмена",
+  "cargo.readonly": "Только просмотр: у вас нет права менять правила.",
+  "cargo.empty.title": "Таблица пуста",
+  "cargo.empty.text": "Сначала нужны категории грузов и типы транспорта.",
+  "docs.title": "Контроль документов",
+  "docs.subtitle": "При назначении водителя или транспорта на рейс проверяются обязательные документы.",
+  "docs.today": "Состояние на сегодня: {date}",
+  "docs.drivers": "Водители",
+  "docs.vehicles": "Транспорт",
+  "docs.count.total": "Всего",
+  "docs.count.ready": "Готовы",
+  "docs.count.expired": "Просрочены",
+  "docs.count.missing": "Нет документа",
+  "docs.count.noExpiry": "Нет срока действия",
+  "docs.mode.title": "Режим проверки",
+  "docs.mode.WARN_ONLY": "Только предупреждения",
+  "docs.mode.WARN_ONLY.text": "Проблемы показываются, но назначение никогда не блокируется.",
+  "docs.mode.BLOCK_EXPIRED": "Блокировать просроченные",
+  "docs.mode.BLOCK_EXPIRED.text":
+    "Назначение блокируется, если обязательный документ просрочен. Остальные проблемы — предупреждения.",
+  "docs.mode.STRICT": "Строгий",
+  "docs.mode.STRICT.text":
+    "Назначение блокируется также, если обязательного документа нет, не указан срок или он истекает до конца рейса.",
+  "docs.warnDays": "Предупреждать за (дней)",
+  "docs.requiredTypes": "Обязательные документы",
+  "docs.type.DRIVER_LICENSE": "Водительское удостоверение",
+  "docs.type.VEHICLE_REGISTRATION": "Техпаспорт",
+  "docs.type.INSURANCE": "Страховка",
+  "docs.save": "Сохранить",
+  "docs.saving": "Сохранение…",
+  "docs.saved": "Сохранено.",
+  "docs.readonly": "Только просмотр: у вас нет права менять режим.",
+  "apiError.CARGO_VEHICLE_INCOMPATIBLE": "Этот тип транспорта не может перевозить данную категорию груза.",
+  "apiError.DOCUMENTS_BLOCKED": "Назначение заблокировано из-за проблем с обязательными документами.",
+  "apiError.CATEGORY_NOT_FOUND": "Категория груза не найдена.",
+  "apiError.KIND_NOT_FOUND": "Тип транспорта не найден.",
+  "apiError.CATEGORY_UNRESTRICTED": "Для категории без ограничений правила не нужны.",
+  "apiError.DUPLICATE_CELL": "Одна и та же ячейка передана дважды.",
+  "apiError.CODE_IN_USE": "Такой код уже существует.",
+  "apiError.INVALID_WINDOW": "Даты рейса указаны неверно.",
+};
+
+const en: Record<ComplianceMessageKey, string> = {
+  "settings.nav.label": "Settings sections",
+  "settings.nav.cargoRules": "Cargo and vehicle fit",
+  "settings.nav.documentControl": "Document control",
+  "cargo.title": "Cargo and vehicle fit",
+  "cargo.subtitle":
+    "Choose which vehicle kinds may carry each cargo category. An unrestricted category can go on any vehicle.",
+  "cargo.col.category": "Cargo category",
+  "cargo.unrestricted": "Unrestricted",
+  "cargo.anyVehicle": "Any vehicle kind is allowed",
+  "cargo.archived": "Archived",
+  "cargo.cell.allowed": "{category} → {kind}: allowed",
+  "cargo.cell.denied": "{category} → {kind}: not allowed",
+  "cargo.reset": "Reset to default rules",
+  "cargo.reset.confirm":
+    "The rules for the built-in categories and kinds go back to their defaults. Categories and kinds you added are not changed.",
+  "cargo.reset.yes": "Yes, reset",
+  "cargo.cancel": "Cancel",
+  "cargo.readonly": "View only: you are not allowed to change the rules.",
+  "cargo.empty.title": "The grid is empty",
+  "cargo.empty.text": "You need cargo categories and vehicle kinds first.",
+  "docs.title": "Document control",
+  "docs.subtitle": "Required documents are checked when a driver or vehicle is assigned to a trip.",
+  "docs.today": "Status today: {date}",
+  "docs.drivers": "Drivers",
+  "docs.vehicles": "Vehicles",
+  "docs.count.total": "Total",
+  "docs.count.ready": "Ready",
+  "docs.count.expired": "Expired",
+  "docs.count.missing": "Missing",
+  "docs.count.noExpiry": "No expiry date",
+  "docs.mode.title": "Check mode",
+  "docs.mode.WARN_ONLY": "Warn only",
+  "docs.mode.WARN_ONLY.text": "Problems are shown, but an assignment is never blocked.",
+  "docs.mode.BLOCK_EXPIRED": "Block expired",
+  "docs.mode.BLOCK_EXPIRED.text":
+    "An assignment is blocked when a required document is expired. Other problems are warnings.",
+  "docs.mode.STRICT": "Strict",
+  "docs.mode.STRICT.text":
+    "An assignment is also blocked when a required document is missing, has no expiry date, or expires before the trip ends.",
+  "docs.warnDays": "Warn this many days ahead",
+  "docs.requiredTypes": "Required documents",
+  "docs.type.DRIVER_LICENSE": "Driver licence",
+  "docs.type.VEHICLE_REGISTRATION": "Vehicle registration",
+  "docs.type.INSURANCE": "Insurance",
+  "docs.save": "Save",
+  "docs.saving": "Saving…",
+  "docs.saved": "Saved.",
+  "docs.readonly": "View only: you are not allowed to change the mode.",
+  "apiError.CARGO_VEHICLE_INCOMPATIBLE": "This vehicle kind cannot carry this cargo category.",
+  "apiError.DOCUMENTS_BLOCKED": "The assignment is blocked because of required document problems.",
+  "apiError.CATEGORY_NOT_FOUND": "Cargo category not found.",
+  "apiError.KIND_NOT_FOUND": "Vehicle kind not found.",
+  "apiError.CATEGORY_UNRESTRICTED": "An unrestricted category needs no rules.",
+  "apiError.DUPLICATE_CELL": "The same cell was sent twice.",
+  "apiError.CODE_IN_USE": "This code already exists.",
+  "apiError.INVALID_WINDOW": "The trip dates are not valid.",
+};
+
+export const complianceMessages: Readonly<Record<AppLocale, Readonly<Record<ComplianceMessageKey, string>>>> = { uz, ru, en };
+
+/** Merges the API error texts (keys starting with "apiError.") of several message sets for client components. */
+export function pickErrorTexts(...sources: ReadonlyArray<Readonly<Record<string, string>>>): Record<string, string> {
+  const picked: Record<string, string> = {};
+  for (const source of sources) {
+    for (const [key, value] of Object.entries(source)) {
+      if (key.startsWith("apiError.")) picked[key] = value;
+    }
+  }
+  return picked;
+}

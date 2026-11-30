@@ -99,7 +99,7 @@ describe("debtBadges", () => {
   });
 
   it("shows an advance as credit and no lines as no debt", () => {
-    expect(debtBadges(uz, "en", [{ currency: "USD", debtMinor: -12_550n }])).toEqual([{ text: `Credit: 125.50${NBSP}$`, tone: "ok" }]);
+    expect(debtBadges(uz, "en", [{ currency: "USD", debtMinor: -12_550n }])).toEqual([{ text: `Avans: 125.50${NBSP}$`, tone: "ok" }]);
     expect(debtBadges(uz, "uz", [])).toEqual([{ text: "Qarz yo'q", tone: "ok" }]);
   });
 });

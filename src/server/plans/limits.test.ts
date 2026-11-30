@@ -109,7 +109,11 @@ describe("GET /api/plans/usage", () => {
   it("uses the clock of the deps (trial end is exclusive)", async () => {
     const { dw, a } = await setup();
     dw.world.clock.value += 14 * DAY_MS;
-    const response = await json<{ status: string }>(await dw.call("GET", "/api/plans/usage", { cookie: a.cookie }));
-    expect(response.status).toBe("EXPIRED");
+    // Soat surilgach eski sessiya muddati tugagan bo'lishi mumkin, shuning uchun yangi sessiya ochamiz.
+    const owner = await dw.login(a.companyId, "OWNER", "+998900000020");
+    const res = await dw.call("GET", "/api/plans/usage", { cookie: owner.cookie });
+    const body = await json<{ status: string }>(res);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.status).toBe("EXPIRED");
   });
 });

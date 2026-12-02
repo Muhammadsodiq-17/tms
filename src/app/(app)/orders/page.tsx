@@ -29,7 +29,6 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const access = await requireOrdersPage("ORDERS", "VIEW");
   const m = appMessages[access.locale];
   const o = orderMessages[access.locale];
-  const tabLabels = { LOCAL: o["orders.tab.LOCAL"], INTERNATIONAL: o["orders.tab.INTERNATIONAL"] } as const;
   if (!access.allowed) return <ForbiddenNotice messages={m} />;
 
   const { deps, actor, locale } = access;

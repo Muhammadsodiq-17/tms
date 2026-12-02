@@ -14,10 +14,16 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
+    webServer: {
     command: `npm run dev -- --port ${PORT}`,
     url: `http://localhost:${PORT}`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
+    env: {
+      DATABASE_URL: "postgresql://e2e:e2e@localhost:5432/yolnoma_e2e",
+      REDIS_URL: "redis://localhost:6379",
+      APP_URL: `http://localhost:${PORT}`,
+      SESSION_SECRET: "e2e-only-secret-e2e-only-secret-e2e-only-secret-0123456789",
+    },
   },
 });

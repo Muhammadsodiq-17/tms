@@ -1,0 +1,2685 @@
+﻿
+===== src/server/auth/guards.ts =====
+import type { PermissionAction, PermissionArea, Role } from "@prisma/client";
+import { ApiError } from "@/server/http";
+import type { PermissionEngine } from "@/server/permissions/engine";
+import type { UserRecord, UserRepo } from "@/server/ports";
+import { readSessionToken, type SessionStore } from "./session";
+
+export interface GuardDeps {
+  readonly sessions: SessionStore;
+  readonly users: UserRepo;
+  readonly engine: PermissionEngine;
+}
+
+export interface CompanyContext {
+  readonly user: UserRecord;
+  readonly companyId: string;
+}
+
+export interface AuthContext {
+  readonly userId: string;
+  readonly role: Role;
+  readonly companyId: string;
+}
+
+/** 401 without a valid session; the user row is reloaded every time, so a blocked user loses access at once. */
+export async function requireUser(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<UserRecord> {
+  const token = readSessionToken(request);
+  if (token === null) throw new ApiError(401, "UNAUTHENTICATED");
+  const session = await deps.sessions.read(token);
+  if (session === null) throw new ApiError(401, "UNAUTHENTICATED");
+  const user = await deps.users.findById(session.userId);
+  if (user === null || user.status === "PENDING") throw new ApiError(401, "UNAUTHENTICATED");
+  if (user.status === "BLOCKED") {
+    await deps.sessions.destroy(token);
+    throw new ApiError(403, "USER_BLOCKED");
+  }
+  return user;
+}
+
+/** The company always comes from the user row behind the session, never from the request. */
+export async function requireCompany(
+  request: Request,
+  deps: Pick<GuardDeps, "sessions" | "users">,
+): Promise<CompanyContext> {
+  const user = await requireUser(request, deps);
+  if (user.companyId === null) throw new ApiError(403, "NO_COMPANY");
+  return { user, companyId: user.companyId };
+}
+
+/** Usage: `const ctx = await requirePermission("USERS", "EDIT")(request, deps);` */
+export function requirePermission(
+  area: PermissionArea,
+  action: PermissionAction,
+): (request: Request, deps: GuardDeps) => Promise<AuthContext> {
+  return async (request, deps) => {
+    const { user, companyId } = await requireCompany(request, deps);
+    if (!(await deps.engine.can(companyId, user.role, area, action))) throw new ApiError(403, "FORBIDDEN");
+    return { userId: user.id, role: user.role, companyId };
+  };
+}
+
+/** Only the company OWNER, regardless of the matrix (used for editing the matrix itself). */
+export async function requireOwner(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<AuthContext> {
+  const { user, companyId } = await requireCompany(request, deps);
+  if (user.role !== "OWNER") throw new ApiError(403, "FORBIDDEN");
+  return { userId: user.id, role: user.role, companyId };
+}
+
+===== src/server/http.ts =====
+import { ZodError, z } from "zod";
+import { normalizePhone } from "@/lib/phone";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details: Readonly<Record<string, unknown>>;
+
+  constructor(status: number, code: string, details: Record<string, unknown> = {}) {
+    super(code);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export function jsonResponse(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...headers,
+    },
+  });
+}
+
+export function errorResponse(error: unknown): Response {
+  if (error instanceof ApiError) {
+    const retryAfter = error.details.retryAfterSeconds;
+    return jsonResponse(
+      { error: { code: error.code, ...error.details } },
+      error.status,
+      typeof retryAfter === "number" ? { "retry-after": String(retryAfter) } : {},
+    );
+  }
+  if (error instanceof ZodError) {
+    return jsonResponse(
+      {
+        error: {
+          code: "VALIDATION_FAILED",
+          issues: error.issues.map((issue) => ({ path: issue.path.map(String).join("."), message: issue.message })),
+        },
+      },
+      400,
+    );
+  }
+  console.error("[api] unexpected error:", error instanceof Error ? error.message : "unknown");
+  return jsonResponse({ error: { code: "INTERNAL" } }, 500);
+}
+
+export async function handle(action: () => Promise<Response>): Promise<Response> {
+  try {
+    return await action();
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+const MAX_BODY_CHARS = 65_536;
+
+export async function readJson<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().startsWith("application/json")) {
+    throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE");
+  }
+  const text = await request.text();
+  if (text.length > MAX_BODY_CHARS) throw new ApiError(413, "BODY_TOO_LARGE");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ApiError(400, "INVALID_JSON");
+  }
+  return schema.parse(raw);
+}
+
+/** Uses the first X-Forwarded-For hop, so the app must run behind a proxy that sets it. */
+export function getClientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  const first = forwarded?.split(",")[0]?.trim();
+  if (first !== undefined && first !== "") return first;
+  const real = request.headers.get("x-real-ip")?.trim();
+  return real !== undefined && real !== "" ? real : "unknown";
+}
+
+export function getRequestMeta(request: Request): { ip: string | null; userAgent: string | null } {
+  const ip = getClientIp(request);
+  return { ip: ip === "unknown" ? null : ip, userAgent: request.headers.get("user-agent") };
+}
+
+/** Browsers always send Origin on cross-site POST/PUT; reject when it is not our own origin. */
+export function assertSameOrigin(request: Request, appUrl: string): void {
+  if (request.method === "GET" || request.method === "HEAD") return;
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== new URL(appUrl).origin) {
+    throw new ApiError(403, "BAD_ORIGIN");
+  }
+}
+
+export function zEnum<T extends string>(values: readonly T[]): z.ZodType<T> {
+  return z.custom<T>((value) => typeof value === "string" && (values as readonly string[]).includes(value), {
+    message: "INVALID_ENUM",
+  });
+}
+
+/** Accepts any +998 format and outputs E.164. */
+export const phoneField = z
+  .string()
+  .max(32)
+  .refine((value) => normalizePhone(value) !== null, { message: "INVALID_PHONE" })
+  .transform((value) => normalizePhone(value) ?? "");
+
+===== src/server/domain/deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { getDeps } from "@/server/deps";
+import type { DomainDeps } from "./ports";
+import { createDomainRepos } from "./prisma-repos";
+
+let cached: DomainDeps | undefined;
+
+/** Reuses the sessions, users and permission engine of the auth composition root. */
+export function getDomainDeps(): DomainDeps {
+  if (cached !== undefined) return cached;
+  const auth = getDeps();
+  cached = {
+    sessions: auth.sessions,
+    users: auth.users,
+    engine: auth.engine,
+    now: auth.now,
+    get appUrl() {
+      return auth.appUrl;
+    },
+    ...createDomainRepos(prisma),
+  };
+  return cached;
+}
+
+===== src/server/domain/ports.ts =====
+import type {
+  Client,
+  Currency,
+  DocumentType,
+  InvoiceStatus,
+  OrderStatus,
+  OrderType,
+  SubscriptionStatus,
+  VehicleKind,
+} from "@prisma/client";
+import type { GuardDeps } from "@/server/auth/guards";
+
+export type ActiveFilter = "active" | "archived" | "all";
+export interface ListQuery {
+  q: string | null;
+  status: ActiveFilter;
+  limit: number;
+  offset: number;
+}
+export interface Page<T> {
+  items: T[];
+  total: number;
+}
+export type DeleteResult = "deleted" | "not_found" | "in_use";
+
+// Every method takes companyId first and only ever touches that company's rows.
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђ Clients в”Ђв”Ђв”Ђв”Ђв”Ђ
+export type ClientRecord = Client;
+export type ClientInput = Omit<Client, "id" | "companyId" | "createdAt" | "updatedAt">;
+
+/** One invoice with the sum of its non-voided payments, already in the invoice currency. */
+export interface InvoiceDebtRow {
+  clientId: string;
+  currency: Currency;
+  status: InvoiceStatus;
+  totalMinor: bigint;
+  paidMinor: bigint;
+}
+
+export interface OrderSummary {
+  id: string;
+  number: string;
+  type: OrderType;
+  status: OrderStatus;
+  originCity: string;
+  destinationCity: string;
+  priceMinor: bigint;
+  currency: Currency;
+  plannedPickupAt: Date;
+}
+
+export interface ClientRepo {
+  list(companyId: string, query: ListQuery): Promise<Page<ClientRecord>>;
+  findById(companyId: string, id: string): Promise<ClientRecord | null>;
+  create(companyId: string, input: ClientInput): Promise<ClientRecord>;
+  update(companyId: string, id: string, patch: Partial<ClientInput>): Promise<ClientRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+  invoiceRows(companyId: string, clientIds: readonly string[]): Promise<InvoiceDebtRow[]>;
+  recentOrders(companyId: string, clientId: string, limit: number): Promise<Page<OrderSummary>>;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђ Vehicle kinds в”Ђв”Ђв”Ђв”Ђв”Ђ
+export type VehicleKindRecord = VehicleKind;
+export interface VehicleKindInput {
+  code: string;
+  name: string;
+  nameRu: string | null;
+  nameEn: string | null;
+  sortOrder: number;
+  isActive: boolean;
+}
+export interface VehicleKindRepo {
+  list(companyId: string, status: ActiveFilter): Promise<VehicleKindRecord[]>;
+  findById(companyId: string, id: string): Promise<VehicleKindRecord | null>;
+  create(companyId: string, input: VehicleKindInput): Promise<VehicleKindRecord>;
+  update(companyId: string, id: string, patch: Partial<Omit<VehicleKindInput, "code">>): Promise<VehicleKindRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђ Vehicles в”Ђв”Ђв”Ђв”Ђв”Ђ
+export interface KindSummary {
+  id: string;
+  code: string;
+  name: string;
+  nameRu: string | null;
+  nameEn: string | null;
+}
+export interface VehicleInput {
+  kindId: string;
+  plate: string;
+  make: string | null;
+  model: string | null;
+  year: number | null;
+  vin: string | null;
+  capacityKg: number;
+  capacityVolumeM3: number | null;
+  odometerKm: number;
+  gpsDeviceId: string | null;
+  isActive: boolean;
+  notes: string | null;
+}
+export interface VehicleRecord extends VehicleInput {
+  id: string;
+  companyId: string;
+  kind: KindSummary;
+}
+export interface VehicleListQuery extends ListQuery {
+  kindId: string | null;
+}
+export type VehicleCreateResult = { ok: true; vehicle: VehicleRecord } | { ok: false; used: number };
+export interface VehicleRepo {
+  list(companyId: string, query: VehicleListQuery): Promise<Page<VehicleRecord>>;
+  findById(companyId: string, id: string): Promise<VehicleRecord | null>;
+  /** Counts and inserts in one transaction under a company lock, so parallel requests cannot overshoot the limit. */
+  createWithinLimit(companyId: string, input: VehicleInput, maxActive: number | null): Promise<VehicleCreateResult>;
+  update(companyId: string, id: string, patch: Partial<VehicleInput>): Promise<VehicleRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђ Drivers в”Ђв”Ђв”Ђв”Ђв”Ђ
+export interface LinkedUser {
+  id: string;
+  fullName: string;
+  phone: string | null;
+}
+export interface DriverInput {
+  fullName: string;
+  phone: string;
+  licenseNumber: string | null;
+  licenseExpiresAt: Date | null;
+  hireDate: Date | null;
+  userId: string | null;
+  isActive: boolean;
+  notes: string | null;
+}
+export interface DriverRecord extends DriverInput {
+  id: string;
+  companyId: string;
+  user: LinkedUser | null;
+}
+export interface DriverRepo {
+  list(companyId: string, query: ListQuery): Promise<Page<DriverRecord>>;
+  findById(companyId: string, id: string): Promise<DriverRecord | null>;
+  findByUserId(companyId: string, userId: string): Promise<DriverRecord | null>;
+  create(companyId: string, input: DriverInput): Promise<DriverRecord>;
+  update(companyId: string, id: string, patch: Partial<DriverInput>): Promise<DriverRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+  /** Users with role DRIVER (pending or active) that have no driver profile yet. */
+  listLinkableUsers(companyId: string): Promise<LinkedUser[]>;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђ Documents в”Ђв”Ђв”Ђв”Ђв”Ђ
+export type DocumentOwner = "vehicle" | "driver";
+export interface ExpiringDocument {
+  id: string;
+  type: DocumentType;
+  title: string;
+  expiresAt: Date;
+  vehicleId: string | null;
+  driverId: string | null;
+  clientId: string | null;
+  orderId: string | null;
+}
+export interface DocumentRepo {
+  earliestExpiryByOwner(companyId: string, owner: DocumentOwner, ids: readonly string[]): Promise<Map<string, Date>>;
+  warnDays(companyId: string): Promise<number>;
+  /** Documents (not deleted) whose expiry is on or before `until`, including already expired ones. */
+  listExpiring(companyId: string, until: Date): Promise<ExpiringDocument[]>;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђ Plans в”Ђв”Ђв”Ђв”Ђв”Ђ
+export interface SubscriptionRecord {
+  status: SubscriptionStatus;
+  trialEndsAt: Date | null;
+  currentPeriodEnd: Date;
+  plan: { code: string; name: string; maxVehicles: number; maxUsers: number | null };
+}
+export interface PlanRepo {
+  subscription(companyId: string): Promise<SubscriptionRecord | null>;
+  countActiveVehicles(companyId: string): Promise<number>;
+  /** Pending and active users: an open invitation holds a seat. */
+  countSeatUsers(companyId: string): Promise<number>;
+}
+
+export interface DomainDeps extends GuardDeps {
+  readonly appUrl: string;
+  readonly now: () => Date;
+  readonly clients: ClientRepo;
+  readonly vehicleKinds: VehicleKindRepo;
+  readonly vehicles: VehicleRepo;
+  readonly drivers: DriverRepo;
+  readonly documents: DocumentRepo;
+  readonly plans: PlanRepo;
+}
+
+===== src/server/domain/http.ts =====
+import { z } from "zod";
+import { ApiError } from "@/server/http";
+import type { DeleteResult, ListQuery } from "./ports";
+
+export const notFound = (): ApiError => new ApiError(404, "NOT_FOUND");
+
+/** A malformed id can never match a record, so it is simply "not found". */
+export function parseId(value: string): string {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw notFound();
+  return value;
+}
+
+export function assertDeleted(result: DeleteResult): void {
+  if (result === "not_found") throw notFound();
+  if (result === "in_use") throw new ApiError(409, "IN_USE");
+}
+
+const listSchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  status: z.enum(["active", "archived", "all"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).max(100_000).optional(),
+});
+
+export function parseListQuery(request: Request): ListQuery {
+  const params = new URL(request.url).searchParams;
+  const parsed = listSchema.parse({
+    q: params.get("q") ?? undefined,
+    status: params.get("status") ?? undefined,
+    limit: params.get("limit") ?? undefined,
+    offset: params.get("offset") ?? undefined,
+  });
+  return {
+    q: parsed.q === undefined || parsed.q === "" ? null : parsed.q,
+    status: parsed.status ?? "active",
+    limit: parsed.limit ?? 50,
+    offset: parsed.offset ?? 0,
+  };
+}
+
+export function parseOptionalId(request: Request, name: string): string | null {
+  const value = new URL(request.url).searchParams.get(name);
+  if (value === null || value === "") return null;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw new ApiError(400, "VALIDATION_FAILED");
+  return value;
+}
+
+===== src/server/orders/handlers.ts =====
+import { minorToJson } from "@/lib/money";
+import { requirePermission, type AuthContext } from "@/server/auth/guards";
+import { parseId } from "@/server/domain/http";
+import { assertSameOrigin, handle, jsonResponse, readJson, ApiError } from "@/server/http";
+import { assignOrder } from "./assign";
+import { suggestAssignment } from "./auto-assign";
+import { listFree } from "./availability";
+import type { OrderEventRecord, OrderRecord, OrdersActor, OrdersDeps } from "./ports";
+import { assignSchema, createOrderSchema, parseOrderListParams, statusSchema, updateOrderSchema } from "./schema";
+import { cancelOrder, changeStatus, createOrder, getOrder, listOrders, updateOrder } from "./service";
+import { overdueKind } from "./status";
+import { parseInstant } from "@/server/assignment/handlers";
+
+const iso = (date: Date | null): string | null => (date === null ? null : date.toISOString());
+
+export function orderJson(order: OrderRecord, now: Date) {
+  return {
+    id: order.id,
+    number: order.number,
+    type: order.type,
+    status: order.status,
+    overdue: overdueKind(order, now),
+    clientId: order.clientId,
+    clientName: order.clientName,
+    vehicleId: order.vehicleId,
+    vehiclePlate: order.vehiclePlate,
+    driverId: order.driverId,
+    driverName: order.driverName,
+    cargoCategoryId: order.cargoCategoryId,
+    categoryCode: order.categoryCode,
+    categoryName: order.categoryName,
+    categoryNameRu: order.categoryNameRu,
+    categoryNameEn: order.categoryNameEn,
+    cargoDescription: order.cargoDescription,
+    weightKg: order.weightKg,
+    volumeM3: order.volumeM3,
+    priceMinor: minorToJson(order.priceMinor),
+    currency: order.currency,
+    originCountry: order.originCountry,
+    originCity: order.originCity,
+    originAddress: order.originAddress,
+    destinationCountry: order.destinationCountry,
+    destinationCity: order.destinationCity,
+    destinationAddress: order.destinationAddress,
+    plannedPickupAt: iso(order.plannedPickupAt),
+    plannedDeliveryAt: iso(order.plannedDeliveryAt),
+    actualPickupAt: iso(order.actualPickupAt),
+    actualDeliveryAt: iso(order.actualDeliveryAt),
+    borderCrossing: order.borderCrossing,
+    customsNotes: order.customsNotes,
+    cmrNumber: order.cmrNumber,
+    notes: order.notes,
+    cancelledAt: iso(order.cancelledAt),
+    cancelReason: order.cancelReason,
+    createdAt: iso(order.createdAt),
+  };
+}
+
+const eventJson = (event: OrderEventRecord) => ({
+  id: event.id,
+  type: event.type,
+  fromStatus: event.fromStatus,
+  toStatus: event.toStatus,
+  note: event.note,
+  actorName: event.actorName,
+  createdAt: event.createdAt.toISOString(),
+});
+
+export async function resolveActor(deps: OrdersDeps, ctx: AuthContext): Promise<OrdersActor> {
+  const driver = ctx.role === "DRIVER" ? await deps.drivers.findByUserId(ctx.companyId, ctx.userId) : null;
+  return { companyId: ctx.companyId, userId: ctx.userId, role: ctx.role, driverId: driver === null ? null : driver.id };
+}
+
+/** ORDERS VIEW. Drivers pass here and are then scoped to their own orders. */
+export async function requireOrdersViewer(request: Request, deps: OrdersDeps): Promise<OrdersActor> {
+  return resolveActor(deps, await requirePermission("ORDERS", "VIEW")(request, deps));
+}
+
+/** ORDERS EDIT, and never a driver, whatever the matrix says. */
+export async function requireOrdersEditor(request: Request, deps: OrdersDeps): Promise<OrdersActor> {
+  const ctx = await requirePermission("ORDERS", "EDIT")(request, deps);
+  if (ctx.role === "DRIVER") throw new ApiError(403, "FORBIDDEN");
+  return resolveActor(deps, ctx);
+}
+
+/** Status changes: ORDERS EDIT for staff; drivers need only ORDERS VIEW and are limited to their own orders and targets. */
+async function requireStatusMover(request: Request, deps: OrdersDeps): Promise<OrdersActor> {
+  const ctx = await requirePermission("ORDERS", "VIEW")(request, deps);
+  if (ctx.role !== "DRIVER" && !(await deps.engine.can(ctx.companyId, ctx.role, "ORDERS", "EDIT"))) {
+    throw new ApiError(403, "FORBIDDEN");
+  }
+  return resolveActor(deps, ctx);
+}
+
+export function handleListOrders(request: Request, deps: OrdersDeps): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersViewer(request, deps);
+    const now = deps.now();
+    const page = await listOrders(deps, actor, parseOrderListParams(new URL(request.url).searchParams, now));
+    return jsonResponse({ items: page.items.map((view) => orderJson(view.order, now)), total: page.total });
+  });
+}
+
+export function handleCreateOrder(request: Request, deps: OrdersDeps): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireOrdersEditor(request, deps);
+    const fields = await readJson(request, createOrderSchema);
+    return jsonResponse({ order: orderJson(await createOrder(deps, actor, fields), deps.now()) }, 201);
+  });
+}
+
+export function handleGetOrder(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersViewer(request, deps);
+    const { view, events, next } = await getOrder(deps, actor, parseId(id));
+    return jsonResponse({ order: orderJson(view.order, deps.now()), events: events.map(eventJson), nextStatuses: next });
+  });
+}
+
+export function handleUpdateOrder(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireOrdersEditor(request, deps);
+    const recordId = parseId(id);
+    const body = await readJson(request, updateOrderSchema);
+    return jsonResponse({ order: orderJson(await updateOrder(deps, actor, recordId, body), deps.now()) });
+  });
+}
+
+export function handleChangeStatus(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireStatusMover(request, deps);
+    const recordId = parseId(id);
+    const body = await readJson(request, statusSchema);
+    const order =
+      body.status === "CANCELLED"
+        ? await cancelOrder(deps, actor, recordId, body.reason ?? null)
+        : await changeStatus(deps, actor, recordId, body.status, { note: body.note ?? null });
+    return jsonResponse({ order: orderJson(order, deps.now()) });
+  });
+}
+
+export function handleAssignOrder(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireOrdersEditor(request, deps);
+    const recordId = parseId(id);
+    const body = await readJson(request, assignSchema);
+    return jsonResponse({ order: orderJson(await assignOrder(deps, actor, recordId, body), deps.now()) });
+  });
+}
+
+export function handleSuggestAssignment(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersEditor(request, deps);
+    return jsonResponse({ suggestion: await suggestAssignment(deps, actor.companyId, parseId(id)) });
+  });
+}
+
+/** Free vehicles and drivers for ?from=&to= (instants), or right now without a window. */
+export function handleAvailability(request: Request, deps: OrdersDeps): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersEditor(request, deps);
+    const params = new URL(request.url).searchParams;
+    const from = params.get("from");
+    const to = params.get("to");
+    let window = null;
+    if (from !== null || to !== null) {
+      const start = from === null ? null : parseInstant(from);
+      const end = to === null ? null : parseInstant(to);
+      if (start === null || end === null || end.getTime() < start.getTime()) throw new ApiError(400, "INVALID_WINDOW");
+      window = { start, end };
+    }
+    const free = await listFree(deps, actor.companyId, window);
+    return jsonResponse({
+      window: { start: free.window.start.toISOString(), end: free.window.end.toISOString() },
+      vehicles: free.vehicles.map((vehicle) => ({ id: vehicle.id, plate: vehicle.plate, kindId: vehicle.kindId, capacityKg: vehicle.capacityKg })),
+      drivers: free.drivers.map((driver) => ({ id: driver.id, fullName: driver.fullName })),
+    });
+  });
+}
+
+===== src/lib/money.ts =====
+import type { AppLocale } from "./i18n/locales";
+
+/*
+ * Money rules
+ * - Amounts are bigint minor units (UZS tiyin, USD cents, EUR cents, RUB kopecks).
+ * - RATE_SCALE = 1_000_000. A stored exchange rate (ExchangeRate.rateScaled) means:
+ *     base-currency units per 1 unit of the foreign currency, multiplied by 1_000_000.
+ *   Example: 1 USD = 12,650.50 UZS is stored as 12_650_500_000.
+ * - Every conversion multiplies first and divides once, so rounding happens exactly once.
+ * - Rounding rule: round half away from zero (2.5 -> 3, -2.5 -> -3).
+ * - JSON carries amounts as decimal strings (see minorToJson); never as numbers.
+ */
+
+export const CURRENCIES = ["UZS", "USD", "EUR", "RUB"] as const;
+export type CurrencyCode = (typeof CURRENCIES)[number];
+
+export const CURRENCY_MINOR_DIGITS: Readonly<Record<CurrencyCode, number>> = {
+  UZS: 2,
+  USD: 2,
+  EUR: 2,
+  RUB: 2,
+};
+
+export const RATE_SCALE = 1_000_000n;
+export const RATE_SCALE_DIGITS = 6;
+
+export type MoneyErrorCode =
+  | "INVALID_AMOUNT"
+  | "INVALID_RATE"
+  | "MISSING_RATE"
+  | "DIVISION_BY_ZERO";
+
+export class MoneyError extends Error {
+  readonly code: MoneyErrorCode;
+
+  constructor(code: MoneyErrorCode, message: string) {
+    super(message);
+    this.name = "MoneyError";
+    this.code = code;
+  }
+}
+
+export function isCurrencyCode(value: string): value is CurrencyCode {
+  return (CURRENCIES as readonly string[]).includes(value);
+}
+
+function pow10(exponent: number): bigint {
+  return 10n ** BigInt(exponent);
+}
+
+function countOf(text: string, char: string): number {
+  return text.split(char).length - 1;
+}
+
+function invalidAmount(input: string): MoneyError {
+  return new MoneyError("INVALID_AMOUNT", `Cannot read "${input}" as an amount`);
+}
+
+function assertPositiveRate(rateScaled: bigint): void {
+  if (rateScaled <= 0n) {
+    throw new MoneyError("INVALID_RATE", "Exchange rate must be greater than zero");
+  }
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Rounding в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+export function divRoundHalfAwayFromZero(numerator: bigint, denominator: bigint): bigint {
+  if (denominator <= 0n) {
+    throw new MoneyError("DIVISION_BY_ZERO", "Denominator must be greater than zero");
+  }
+  const quotient = numerator / denominator;
+  const remainder = numerator % denominator;
+  const twiceRemainder = (remainder < 0n ? -remainder : remainder) * 2n;
+  if (twiceRemainder >= denominator) {
+    return numerator < 0n ? quotient - 1n : quotient + 1n;
+  }
+  return quotient;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Formatting в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+const SEPARATORS: Readonly<Record<AppLocale, { group: string; decimal: string }>> = {
+  en: { group: ",", decimal: "." },
+  ru: { group: "\u00A0", decimal: "," },
+  uz: { group: "\u00A0", decimal: "," },
+};
+
+const CURRENCY_LABELS: Readonly<Record<CurrencyCode, Readonly<Record<AppLocale, string>>>> = {
+  UZS: { uz: "so'm", ru: "СЃСѓРј", en: "UZS" },
+  USD: { uz: "$", ru: "$", en: "$" },
+  EUR: { uz: "в‚¬", ru: "в‚¬", en: "в‚¬" },
+  RUB: { uz: "в‚Ѕ", ru: "в‚Ѕ", en: "в‚Ѕ" },
+};
+
+function groupDigits(digits: string, separator: string): string {
+  const firstGroupLength = digits.length % 3 === 0 ? 3 : digits.length % 3;
+  let result = digits.slice(0, firstGroupLength);
+  for (let index = firstGroupLength; index < digits.length; index += 3) {
+    result += separator + digits.slice(index, index + 3);
+  }
+  return result;
+}
+
+export interface FormatOptions {
+  /** "auto" hides a zero fraction (1 500), "always" shows it (1 500,00). Default "auto". */
+  fraction?: "auto" | "always";
+}
+
+export function formatMinor(
+  amountMinor: bigint,
+  currency: CurrencyCode,
+  locale: AppLocale,
+  options: FormatOptions = {},
+): string {
+  const digits = CURRENCY_MINOR_DIGITS[currency];
+  const separators = SEPARATORS[locale];
+  const negative = amountMinor < 0n;
+  const absolute = negative ? -amountMinor : amountMinor;
+  const unit = pow10(digits);
+  const whole = absolute / unit;
+  const fraction = absolute % unit;
+
+  let text = groupDigits(whole.toString(), separators.group);
+  if (digits > 0 && (options.fraction === "always" || fraction !== 0n)) {
+    text += separators.decimal + fraction.toString().padStart(digits, "0");
+  }
+  return negative ? `-${text}` : text;
+}
+
+export function formatMoney(
+  amountMinor: bigint,
+  currency: CurrencyCode,
+  locale: AppLocale,
+  options: FormatOptions = {},
+): string {
+  return `${formatMinor(amountMinor, currency, locale, options)}\u00A0${CURRENCY_LABELS[currency][locale]}`;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Parsing в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+/*
+ * parseMinor accepts what people type, without locale guessing:
+ * - spaces (including non-breaking) are ignored
+ * - "." and "," may each be a decimal or a grouping separator:
+ *   - both present: the last one is the decimal separator, the other groups thousands
+ *   - one kind, repeated: grouping ("1.234.567")
+ *   - one kind, once: decimal when 1..digits digits follow ("12,5"), otherwise it must be
+ *     a valid thousands group ("1,234"); "0,125" and "1,2345" are rejected
+ * - at most `digits` fraction digits; no rounding of user input
+ */
+function findDecimalIndex(body: string, digits: number): number {
+  const lastDot = body.lastIndexOf(".");
+  const lastComma = body.lastIndexOf(",");
+  if (lastDot === -1 && lastComma === -1) return -1;
+
+  if (lastDot !== -1 && lastComma !== -1) {
+    const decimalChar = lastDot > lastComma ? "." : ",";
+    return countOf(body, decimalChar) === 1 ? Math.max(lastDot, lastComma) : -2;
+  }
+
+  const separator = lastDot !== -1 ? "." : ",";
+  const index = lastDot !== -1 ? lastDot : lastComma;
+  if (countOf(body, separator) > 1) return -1;
+  const digitsAfter = body.length - index - 1;
+  return digitsAfter >= 1 && digitsAfter <= digits ? index : -1;
+}
+
+export function parseMinor(input: string, currency: CurrencyCode): bigint {
+  const digits = CURRENCY_MINOR_DIGITS[currency];
+  let body = input.replace(/\s/g, "");
+  let negative = false;
+
+  if (body.startsWith("-")) {
+    negative = true;
+    body = body.slice(1);
+  } else if (body.startsWith("+")) {
+    body = body.slice(1);
+  }
+
+  if (body === "" || !/^[0-9.,]+$/.test(body)) throw invalidAmount(input);
+  if (/^[.,]|[.,]$|[.,]{2}/.test(body)) throw invalidAmount(input);
+
+  const decimalIndex = findDecimalIndex(body, digits);
+  if (decimalIndex === -2) throw invalidAmount(input);
+
+  const wholeRaw = decimalIndex === -1 ? body : body.slice(0, decimalIndex);
+  const fractionRaw = decimalIndex === -1 ? "" : body.slice(decimalIndex + 1);
+
+  const wholeSeparators = wholeRaw.replace(/[0-9]/g, "");
+  if (wholeSeparators.length > 0) {
+    const sameSeparator = new Set(wholeSeparators).size === 1;
+    if (!sameSeparator || !/^[1-9][0-9]{0,2}(?:[.,][0-9]{3})+$/.test(wholeRaw)) {
+      throw invalidAmount(input);
+    }
+  }
+  if (fractionRaw.length > digits) throw invalidAmount(input);
+
+  const wholeDigits = wholeRaw.replace(/[.,]/g, "");
+  const fractionDigits = fractionRaw.padEnd(digits, "0");
+  const minor = BigInt(wholeDigits) * pow10(digits) + BigInt(fractionDigits === "" ? "0" : fractionDigits);
+  return negative ? -minor : minor;
+}
+
+export function tryParseMinor(input: string, currency: CurrencyCode): bigint | null {
+  try {
+    return parseMinor(input, currency);
+  } catch (error) {
+    if (error instanceof MoneyError) return null;
+    throw error;
+  }
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Rates в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+/** "12650.5" or "12650,5" -> 12_650_500_000n. At most 6 decimals, must be greater than zero. */
+export function parseRate(input: string): bigint {
+  const compact = input.replace(/\s/g, "");
+  if (!/^[0-9]+(?:[.,][0-9]{1,6})?$/.test(compact)) {
+    throw new MoneyError("INVALID_RATE", `Cannot read "${input}" as an exchange rate`);
+  }
+  const [whole = "0", fraction = ""] = compact.split(/[.,]/);
+  const rateScaled = BigInt(whole) * RATE_SCALE + BigInt(fraction.padEnd(RATE_SCALE_DIGITS, "0"));
+  assertPositiveRate(rateScaled);
+  return rateScaled;
+}
+
+/** 12_650_500_000n -> "12650.50" (technical form, "." decimal, at least 2 decimals). */
+export function formatRate(rateScaled: bigint): string {
+  assertPositiveRate(rateScaled);
+  const whole = rateScaled / RATE_SCALE;
+  const fraction = (rateScaled % RATE_SCALE).toString().padStart(RATE_SCALE_DIGITS, "0");
+  const trimmed = fraction.replace(/0+$/, "");
+  return `${whole.toString()}.${trimmed.length < 2 ? trimmed.padEnd(2, "0") : trimmed}`;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Conversion в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+/**
+ * Converts with one stored rate: `rateScaled` is units of `to` per 1 unit of `from`, times RATE_SCALE.
+ * Digit-aware, so currencies with different minor digits would still convert correctly.
+ */
+export function convertWithRate(
+  amountMinor: bigint,
+  rateScaled: bigint,
+  from: CurrencyCode,
+  to: CurrencyCode,
+): bigint {
+  assertPositiveRate(rateScaled);
+  const numerator = amountMinor * rateScaled * pow10(CURRENCY_MINOR_DIGITS[to]);
+  const denominator = RATE_SCALE * pow10(CURRENCY_MINOR_DIGITS[from]);
+  return divRoundHalfAwayFromZero(numerator, denominator);
+}
+
+/** Rates against the company base currency. The base currency itself needs no entry. */
+export type RateTable = Readonly<Partial<Record<CurrencyCode, bigint>>>;
+
+function rateToBase(currency: CurrencyCode, base: CurrencyCode, rates: RateTable): bigint {
+  if (currency === base) return RATE_SCALE;
+  const rate = rates[currency];
+  if (rate === undefined) {
+    throw new MoneyError("MISSING_RATE", `No exchange rate stored for ${currency}`);
+  }
+  assertPositiveRate(rate);
+  return rate;
+}
+
+/** Converts between any two currencies through the base currency with a single rounding step. */
+export function convertBetween(
+  amountMinor: bigint,
+  from: CurrencyCode,
+  to: CurrencyCode,
+  base: CurrencyCode,
+  rates: RateTable,
+): bigint {
+  if (from === to) return amountMinor;
+  const fromRate = rateToBase(from, base, rates);
+  const toRate = rateToBase(to, base, rates);
+  const numerator = amountMinor * fromRate * pow10(CURRENCY_MINOR_DIGITS[to]);
+  const denominator = toRate * pow10(CURRENCY_MINOR_DIGITS[from]);
+  return divRoundHalfAwayFromZero(numerator, denominator);
+}
+
+/** Percentage in basis points (1200 = 12%), rounded half away from zero. */
+export function applyBps(amountMinor: bigint, basisPoints: number): bigint {
+  if (!Number.isInteger(basisPoints)) {
+    throw new MoneyError("INVALID_AMOUNT", "Basis points must be an integer");
+  }
+  return divRoundHalfAwayFromZero(amountMinor * BigInt(basisPoints), 10_000n);
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ JSON boundary в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+export function minorToJson(amountMinor: bigint): string {
+  return amountMinor.toString();
+}
+
+export function minorFromJson(value: string): bigint {
+  if (!/^-?[0-9]+$/.test(value)) {
+    throw new MoneyError("INVALID_AMOUNT", "Amount must be a string of digits");
+  }
+  return BigInt(value);
+}
+
+===== tests/helpers/memory.ts =====
+import type { Role, UserStatus } from "@prisma/client";
+import { SESSION_COOKIE } from "@/lib/auth-paths";
+import { buildDefaultPermissionRows } from "@/lib/defaults";
+import { createSessionStore } from "@/server/auth/session";
+import type { EmailMessage } from "@/server/email/provider";
+import { ApiError } from "@/server/http";
+import { createMemoryKv } from "@/server/kv";
+import { createPermissionEngine } from "@/server/permissions/engine";
+import type { AppDeps, AuditEntry, PermissionCell, UserRecord } from "@/server/ports";
+
+export const APP_URL = "http://localhost:3000";
+export const TEST_SECRET = "test-secret-for-hmac-0123456789-abcdef";
+
+export type StoredUser = UserRecord & { inviteTokenHash: string | null };
+
+export interface TestWorld {
+  readonly deps: AppDeps;
+  readonly clock: { value: number };
+  readonly users: Map<string, StoredUser>;
+  readonly permissionCells: Map<string, PermissionCell[]>;
+  readonly auditLog: AuditEntry[];
+  readonly smsOutbox: Array<{ phone: string; code: string }>;
+  readonly smsState: { fail: boolean };
+  readonly emailOutbox: EmailMessage[];
+  readonly provisioned: Array<{ companyId: string; ownerId: string; name: string }>;
+  addCompany(name: string, ownerPhone: string): { companyId: string; ownerId: string };
+  addUser(input: {
+    companyId: string | null;
+    role: Role;
+    phone: string | null;
+    email?: string | null;
+    status?: UserStatus;
+    fullName?: string;
+  }): UserRecord;
+  cookieFor(userId: string): Promise<string>;
+  lastCode(phone: string): string;
+}
+
+function toRecord(user: StoredUser): UserRecord {
+  return {
+    id: user.id,
+    companyId: user.companyId,
+    role: user.role,
+    status: user.status,
+    fullName: user.fullName,
+    phone: user.phone,
+    email: user.email,
+    locale: user.locale,
+    inviteExpiresAt: user.inviteExpiresAt,
+  };
+}
+
+export function createTestWorld(): TestWorld {
+  const clock = { value: Date.UTC(2026, 10, 25, 12, 0, 0) };
+  const now = (): Date => new Date(clock.value);
+  const kv = createMemoryKv(() => clock.value);
+  const users = new Map<string, StoredUser>();
+  const companyNames = new Map<string, string>();
+  const permissionCells = new Map<string, PermissionCell[]>();
+  const auditLog: AuditEntry[] = [];
+  const smsOutbox: Array<{ phone: string; code: string }> = [];
+  const smsState = { fail: false };
+  const emailOutbox: EmailMessage[] = [];
+  const provisioned: Array<{ companyId: string; ownerId: string; name: string }> = [];
+  let counter = 0;
+  const nextId = (prefix: string): string => {
+    counter += 1;
+    return `${prefix}_${counter}`;
+  };
+
+  const requireUser = (id: string): StoredUser => {
+    const user = users.get(id);
+    if (user === undefined) throw new ApiError(404, "NOT_FOUND");
+    return user;
+  };
+  const findWhere = (predicate: (user: StoredUser) => boolean): UserRecord | null => {
+    for (const user of users.values()) if (predicate(user)) return toRecord(user);
+    return null;
+  };
+
+  const userRepo: AppDeps["users"] = {
+    async findById(id) {
+      const user = users.get(id);
+      return user === undefined ? null : toRecord(user);
+    },
+    async findByPhone(phone) {
+      return findWhere((user) => user.phone === phone);
+    },
+    async findByEmail(email) {
+      return findWhere((user) => user.email === email);
+    },
+    async findByInviteTokenHash(tokenHash) {
+      return findWhere((user) => user.inviteTokenHash === tokenHash);
+    },
+    async listByCompany(companyId) {
+      return [...users.values()].filter((user) => user.companyId === companyId).map(toRecord);
+    },
+    async createInvite(input) {
+      for (const user of users.values()) {
+        if (input.phone !== null && user.phone === input.phone) throw new ApiError(409, "PHONE_IN_USE");
+        if (input.email !== null && user.email === input.email) throw new ApiError(409, "EMAIL_IN_USE");
+      }
+      const stored: StoredUser = {
+        id: nextId("user"),
+        companyId: input.companyId,
+        role: input.role,
+        status: "PENDING",
+        fullName: input.fullName,
+        phone: input.phone,
+        email: input.email,
+        locale: "uz",
+        inviteExpiresAt: input.expiresAt,
+        inviteTokenHash: input.tokenHash,
+      };
+      users.set(stored.id, stored);
+      return toRecord(stored);
+    },
+    async refreshInvite(companyId, userId, input) {
+      const user = users.get(userId);
+      if (user === undefined || user.companyId !== companyId || user.status !== "PENDING") {
+        throw new ApiError(409, "INVITE_NOT_REFRESHABLE");
+      }
+      user.role = input.role;
+      user.fullName = input.fullName;
+      user.inviteTokenHash = input.tokenHash;
+      user.inviteExpiresAt = input.expiresAt;
+      return toRecord(user);
+    },
+    async completeLogin(userId, options) {
+      const user = requireUser(userId);
+      if (user.status === "BLOCKED") throw new ApiError(403, "USER_BLOCKED");
+      user.status = "ACTIVE";
+      user.inviteTokenHash = null;
+      user.inviteExpiresAt = null;
+      if (options.phone !== undefined) user.phone = options.phone;
+      return toRecord(user);
+    },
+    async setLocale(userId, locale) {
+      requireUser(userId).locale = locale;
+    },
+  };
+
+  const permissionRepo: AppDeps["permissions"] = {
+    async listByCompany(companyId) {
+      return (permissionCells.get(companyId) ?? []).map((cell) => ({ ...cell }));
+    },
+    async applyChanges(companyId, changes, audit) {
+      const cells = permissionCells.get(companyId) ?? [];
+      for (const change of changes) {
+        const cell = cells.find((c) => c.role === change.role && c.area === change.area && c.action === change.action);
+        if (cell === undefined) cells.push({ ...change });
+        else cell.allowed = change.allowed;
+      }
+      permissionCells.set(companyId, cells);
+      auditLog.push(audit);
+    },
+  };
+
+  const companyRepo: AppDeps["companies"] = {
+    async createWithOwner(input) {
+      for (const user of users.values()) if (user.phone === input.phone) throw new ApiError(409, "PHONE_IN_USE");
+      const companyId = nextId("company");
+      const ownerId = nextId("user");
+      companyNames.set(companyId, input.companyName);
+      permissionCells.set(
+        companyId,
+        buildDefaultPermissionRows(companyId).map(({ role, area, action, allowed }) => ({ role, area, action, allowed })),
+      );
+      const stored: StoredUser = {
+        id: ownerId,
+        companyId,
+        role: "OWNER",
+        status: "ACTIVE",
+        fullName: input.fullName,
+        phone: input.phone,
+        email: null,
+        locale: input.locale,
+        inviteExpiresAt: null,
+        inviteTokenHash: null,
+      };
+      users.set(ownerId, stored);
+      provisioned.push({ companyId, ownerId, name: input.companyName });
+      return { company: { id: companyId, name: input.companyName }, user: toRecord(stored) };
+    },
+    async findById(companyId) {
+      const name = companyNames.get(companyId);
+      return name === undefined ? null : { id: companyId, name, baseCurrency: "UZS" };
+    },
+  };
+
+  const sessions = createSessionStore({ kv, now });
+  const deps: AppDeps = {
+    kv,
+    users: userRepo,
+    companies: companyRepo,
+    permissions: permissionRepo,
+    audit: {
+      async write(entry) {
+        auditLog.push(entry);
+      },
+    },
+    sessions,
+    engine: createPermissionEngine({ kv, repo: permissionRepo }),
+    sms: {
+      name: "stub",
+      async sendOtp(phone, code) {
+        if (smsState.fail) return { ok: false, reason: "TEST_FAILURE" };
+        smsOutbox.push({ phone, code });
+        return { ok: true };
+      },
+    },
+    email: {
+      name: "stub",
+      async send(message) {
+        emailOutbox.push(message);
+        return { ok: true };
+      },
+    },
+    secret: TEST_SECRET,
+    appUrl: APP_URL,
+    isProduction: false,
+    now,
+  };
+
+  return {
+    deps,
+    clock,
+    users,
+    permissionCells,
+    auditLog,
+    smsOutbox,
+    smsState,
+    emailOutbox,
+    provisioned,
+    addCompany(name, ownerPhone) {
+      const companyId = nextId("company");
+      companyNames.set(companyId, name);
+      permissionCells.set(
+        companyId,
+        buildDefaultPermissionRows(companyId).map(({ role, area, action, allowed }) => ({ role, area, action, allowed })),
+      );
+      const owner = this.addUser({ companyId, role: "OWNER", phone: ownerPhone, fullName: `${name} owner` });
+      return { companyId, ownerId: owner.id };
+    },
+    addUser(input) {
+      const stored: StoredUser = {
+        id: nextId("user"),
+        companyId: input.companyId,
+        role: input.role,
+        status: input.status ?? "ACTIVE",
+        fullName: input.fullName ?? `${input.role} user`,
+        phone: input.phone,
+        email: input.email ?? null,
+        locale: "uz",
+        inviteExpiresAt: null,
+        inviteTokenHash: null,
+      };
+      users.set(stored.id, stored);
+      return toRecord(stored);
+    },
+    async cookieFor(userId) {
+      const { token } = await sessions.create(userId);
+      return `${SESSION_COOKIE}=${token}`;
+    },
+    lastCode(phone) {
+      const sent = [...smsOutbox].reverse().find((entry) => entry.phone === phone);
+      if (sent === undefined) throw new Error(`no SMS sent to ${phone}`);
+      return sent.code;
+    },
+  };
+}
+
+export interface RequestOptions {
+  body?: unknown;
+  cookie?: string;
+  ip?: string;
+  origin?: string | null;
+  contentType?: string;
+}
+
+export function jsonRequest(method: string, path: string, options: RequestOptions = {}): Request {
+  const headers = new Headers();
+  if (options.body !== undefined) headers.set("content-type", options.contentType ?? "application/json");
+  if (options.cookie !== undefined) headers.set("cookie", options.cookie);
+  if (options.ip !== undefined) headers.set("x-forwarded-for", options.ip);
+  if (method !== "GET" && options.origin !== null) headers.set("origin", options.origin ?? APP_URL);
+  return new Request(`${APP_URL}${path}`, {
+    method,
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+}
+
+export async function bodyOf(response: Response): Promise<Record<string, unknown>> {
+  return (await response.json()) as Record<string, unknown>;
+}
+
+export function cookieFromResponse(response: Response, name: string): string | null {
+  for (const header of response.headers.getSetCookie()) {
+    if (header.startsWith(`${name}=`)) {
+      const pair = header.split(";")[0] ?? "";
+      return pair.slice(name.length + 1) === "" ? null : pair;
+    }
+  }
+  return null;
+}
+
+===== tests/helpers/domain.ts =====
+import type { Currency, InvoiceStatus, OrderStatus, OrderType, Role, SubscriptionStatus } from "@prisma/client";
+import { normalizePlate } from "@/lib/plate";
+import { handleCreateClient, handleDeleteClient, handleGetClient, handleListClients, handleUpdateClient } from "@/server/clients/handlers";
+import type {
+  ActiveFilter,
+  ClientRecord,
+  DeleteResult,
+  DocumentOwner,
+  DomainDeps,
+  DriverRecord,
+  InvoiceDebtRow,
+  KindSummary,
+  ListQuery,
+  OrderSummary,
+  Page,
+  SubscriptionRecord,
+  VehicleKindRecord,
+  VehicleRecord,
+} from "@/server/domain/ports";
+import {
+  handleCreateDriver,
+  handleDeleteDriver,
+  handleGetDriver,
+  handleLinkableUsers,
+  handleListDrivers,
+  handleUpdateDriver,
+} from "@/server/drivers/handlers";
+import { ApiError, jsonResponse } from "@/server/http";
+import { handlePlanUsage } from "@/server/plans/handlers";
+import {
+  handleCreateVehicleKind,
+  handleDeleteVehicleKind,
+  handleListVehicleKinds,
+  handleUpdateVehicleKind,
+} from "@/server/vehicle-kinds/handlers";
+import { handleCreateVehicle, handleDeleteVehicle, handleGetVehicle, handleListVehicles, handleUpdateVehicle } from "@/server/vehicles/handlers";
+import { createTestWorld, jsonRequest, type RequestOptions, type TestWorld } from "./memory";
+
+export const DAY_MS = 86_400_000;
+export const TRIAL_PLAN = { code: "TRIAL", name: "Sinov", maxVehicles: 3, maxUsers: 3 };
+
+export async function json<T>(response: Response): Promise<T> {
+  return (await response.json()) as T;
+}
+
+interface StoredDocument {
+  id: string;
+  companyId: string;
+  vehicleId: string | null;
+  driverId: string | null;
+  clientId: string | null;
+  orderId: string | null;
+  title: string;
+  expiresAt: Date | null;
+  deletedAt: Date | null;
+}
+
+export interface DomainWorld {
+  world: TestWorld;
+  deps: DomainDeps;
+  call(method: string, path: string, options?: RequestOptions): Promise<Response>;
+  makeCompany(name: string, phone: string): Promise<{ companyId: string; ownerId: string; cookie: string }>;
+  login(companyId: string, role: Role, phone: string): Promise<{ userId: string; cookie: string }>;
+  setPlan(companyId: string, plan?: SubscriptionRecord["plan"], options?: { status?: SubscriptionStatus; trialEndsAt?: Date | null }): void;
+  clearSubscription(companyId: string): void;
+  markInUse(id: string): void;
+  addClient(companyId: string, name: string, overrides?: Partial<ClientRecord>): ClientRecord;
+  addKind(companyId: string, code: string, overrides?: Partial<VehicleKindRecord>): VehicleKindRecord;
+  addVehicle(companyId: string, kindId: string, plate: string, overrides?: Partial<VehicleRecord>): VehicleRecord;
+  addDriver(companyId: string, fullName: string, phone: string, overrides?: Partial<DriverRecord>): DriverRecord;
+  addInvoice(companyId: string, clientId: string, row: { currency: Currency; status: InvoiceStatus; totalMinor: bigint; paidMinor: bigint }): void;
+  addOrder(companyId: string, clientId: string, number: string): void;
+  addDocument(companyId: string, input: { vehicleId?: string; driverId?: string; title?: string; expiresAt: Date | null; deletedAt?: Date | null }): void;
+}
+
+const matches = (q: string | null, ...fields: Array<string | null>): boolean =>
+  q === null || fields.some((field) => field !== null && field.toLowerCase().includes(q.toLowerCase()));
+const activeOk = (status: ActiveFilter, isActive: boolean): boolean => status === "all" || (status === "active") === isActive;
+const pageOf = <T>(rows: T[], query: ListQuery): Page<T> => ({ items: rows.slice(query.offset, query.offset + query.limit), total: rows.length });
+const definedOnly = <T extends object>(patch: T): Partial<T> =>
+  Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) as Partial<T>;
+
+function own<T extends { companyId: string }>(map: Map<string, T>, companyId: string, id: string): T | null {
+  const row = map.get(id);
+  return row !== undefined && row.companyId === companyId ? row : null;
+}
+
+export function createDomainWorld(): DomainWorld {
+  const world = createTestWorld();
+  const now = world.deps.now;
+  let seq = 0;
+  const nextId = (prefix: string): string => {
+    seq += 1;
+    return `${prefix}_d${seq}`;
+  };
+  const inUse = new Set<string>();
+  const warnDays = new Map<string, number>();
+  const subscriptions = new Map<string, SubscriptionRecord>();
+  const clients = new Map<string, ClientRecord>();
+  const kinds = new Map<string, VehicleKindRecord>();
+  const vehicles = new Map<string, VehicleRecord>();
+  const drivers = new Map<string, DriverRecord>();
+  const invoices: Array<InvoiceDebtRow & { companyId: string }> = [];
+  const orders: Array<OrderSummary & { companyId: string; clientId: string }> = [];
+  const documents: StoredDocument[] = [];
+
+  const remove = <T extends { companyId: string }>(map: Map<string, T>, companyId: string, id: string): DeleteResult => {
+    if (own(map, companyId, id) === null) return "not_found";
+    if (inUse.has(id)) return "in_use";
+    map.delete(id);
+    return "deleted";
+  };
+  const kindSummary = (kindId: string): KindSummary => {
+    const kind = kinds.get(kindId);
+    if (kind === undefined) throw new Error(`unknown kind ${kindId}`);
+    return { id: kind.id, code: kind.code, name: kind.name, nameRu: kind.nameRu, nameEn: kind.nameEn };
+  };
+  const linkedUser = (userId: string | null): DriverRecord["user"] => {
+    const user = userId === null ? undefined : world.users.get(userId);
+    return user === undefined ? null : { id: user.id, fullName: user.fullName, phone: user.phone };
+  };
+  const companyVehicles = (companyId: string): VehicleRecord[] => [...vehicles.values()].filter((v) => v.companyId === companyId);
+  const companyDrivers = (companyId: string): DriverRecord[] => [...drivers.values()].filter((d) => d.companyId === companyId);
+
+  function assertVehicleUnique(companyId: string, plate: string | undefined, gps: string | null | undefined, selfId: string | null): void {
+    const others = companyVehicles(companyId).filter((v) => v.id !== selfId);
+    if (plate !== undefined && others.some((v) => v.plate === plate)) throw new ApiError(409, "PLATE_IN_USE");
+    if (gps !== undefined && gps !== null && others.some((v) => v.gpsDeviceId === gps)) throw new ApiError(409, "GPS_DEVICE_IN_USE");
+  }
+  function assertDriverUnique(companyId: string, phone: string | undefined, userId: string | null | undefined, selfId: string | null): void {
+    const others = companyDrivers(companyId).filter((d) => d.id !== selfId);
+    if (phone !== undefined && others.some((d) => d.phone === phone)) throw new ApiError(409, "PHONE_IN_USE");
+    if (userId !== undefined && userId !== null && others.some((d) => d.userId === userId)) throw new ApiError(409, "USER_ALREADY_LINKED");
+  }
+
+  const deps: DomainDeps = {
+    sessions: world.deps.sessions,
+    users: world.deps.users,
+    engine: world.deps.engine,
+    appUrl: world.deps.appUrl,
+    now,
+    clients: {
+      async list(companyId, query) {
+        const rows = [...clients.values()]
+          .filter((c) => c.companyId === companyId && activeOk(query.status, c.isActive) && matches(query.q, c.name, c.legalName, c.tin, c.phone, c.contactPerson))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        return pageOf(rows.map((c) => ({ ...c })), query);
+      },
+      async findById(companyId, id) {
+        const row = own(clients, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async create(companyId, input) {
+        if (input.tin !== null && [...clients.values()].some((c) => c.companyId === companyId && c.tin === input.tin)) {
+          throw new ApiError(409, "TIN_IN_USE");
+        }
+        const record: ClientRecord = { ...input, id: nextId("client"), companyId, createdAt: now(), updatedAt: now() };
+        clients.set(record.id, record);
+        return { ...record };
+      },
+      async update(companyId, id, patch) {
+        const row = own(clients, companyId, id);
+        if (row === null) return null;
+        if (patch.tin !== undefined && patch.tin !== null && [...clients.values()].some((c) => c.id !== id && c.companyId === companyId && c.tin === patch.tin)) {
+          throw new ApiError(409, "TIN_IN_USE");
+        }
+        Object.assign(row, definedOnly(patch));
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        return remove(clients, companyId, id);
+      },
+      async invoiceRows(companyId, ids) {
+        return invoices.filter((i) => i.companyId === companyId && ids.includes(i.clientId)).map(({ companyId: _ignored, ...row }) => row);
+      },
+      async recentOrders(companyId, clientId, limit) {
+        const rows = orders.filter((o) => o.companyId === companyId && o.clientId === clientId).reverse();
+        return { items: rows.slice(0, limit).map(({ companyId: _a, clientId: _b, ...order }) => order), total: rows.length };
+      },
+    },
+    vehicleKinds: {
+      async list(companyId, status) {
+        return [...kinds.values()]
+          .filter((k) => k.companyId === companyId && activeOk(status, k.isActive))
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+          .map((k) => ({ ...k }));
+      },
+      async findById(companyId, id) {
+        const row = own(kinds, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async create(companyId, input) {
+        if ([...kinds.values()].some((k) => k.companyId === companyId && k.code === input.code)) throw new ApiError(409, "CODE_IN_USE");
+        const record: VehicleKindRecord = { ...input, id: nextId("kind"), companyId, createdAt: now(), updatedAt: now() };
+        kinds.set(record.id, record);
+        return { ...record };
+      },
+      async update(companyId, id, patch) {
+        const row = own(kinds, companyId, id);
+        if (row === null) return null;
+        Object.assign(row, definedOnly(patch));
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        const row = own(kinds, companyId, id);
+        if (row !== null && [...vehicles.values()].some((v) => v.kindId === id)) return "in_use";
+        return remove(kinds, companyId, id);
+      },
+    },
+    vehicles: {
+      async list(companyId, query) {
+        const rows = companyVehicles(companyId)
+          .filter(
+            (v) =>
+              activeOk(query.status, v.isActive) &&
+              (query.kindId === null || v.kindId === query.kindId) &&
+              (query.q === null ||
+                (normalizePlate(query.q) !== "" && v.plate.includes(normalizePlate(query.q))) ||
+                matches(query.q, v.make, v.model, v.gpsDeviceId, v.vin)),
+          )
+          .sort((a, b) => a.plate.localeCompare(b.plate));
+        return pageOf(rows.map((v) => ({ ...v })), query);
+      },
+      async findById(companyId, id) {
+        const row = own(vehicles, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async createWithinLimit(companyId, input, maxActive) {
+        const used = companyVehicles(companyId).filter((v) => v.isActive).length;
+        if (maxActive !== null && input.isActive && used >= maxActive) return { ok: false, used };
+        assertVehicleUnique(companyId, input.plate, input.gpsDeviceId, null);
+        const record: VehicleRecord = { ...input, id: nextId("vehicle"), companyId, kind: kindSummary(input.kindId) };
+        vehicles.set(record.id, record);
+        return { ok: true, vehicle: { ...record } };
+      },
+      async update(companyId, id, patch) {
+        const row = own(vehicles, companyId, id);
+        if (row === null) return null;
+        assertVehicleUnique(companyId, patch.plate, patch.gpsDeviceId, id);
+        Object.assign(row, definedOnly(patch));
+        if (patch.kindId !== undefined) row.kind = kindSummary(patch.kindId);
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        return remove(vehicles, companyId, id);
+      },
+    },
+    drivers: {
+      async list(companyId, query) {
+        const rows = companyDrivers(companyId)
+          .filter((d) => activeOk(query.status, d.isActive) && matches(query.q, d.fullName, d.phone, d.licenseNumber))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName));
+        return pageOf(rows.map((d) => ({ ...d })), query);
+      },
+      async findById(companyId, id) {
+        const row = own(drivers, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async findByUserId(companyId, userId) {
+        const row = companyDrivers(companyId).find((d) => d.userId === userId);
+        return row === undefined ? null : { ...row };
+      },
+      async create(companyId, input) {
+        assertDriverUnique(companyId, input.phone, input.userId, null);
+        const record: DriverRecord = { ...input, id: nextId("driver"), companyId, user: linkedUser(input.userId) };
+        drivers.set(record.id, record);
+        return { ...record };
+      },
+      async update(companyId, id, patch) {
+        const row = own(drivers, companyId, id);
+        if (row === null) return null;
+        assertDriverUnique(companyId, patch.phone, patch.userId, id);
+        Object.assign(row, definedOnly(patch));
+        if (patch.userId !== undefined) row.user = linkedUser(patch.userId);
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        return remove(drivers, companyId, id);
+      },
+      async listLinkableUsers(companyId) {
+        const linked = new Set(companyDrivers(companyId).map((d) => d.userId));
+        return [...world.users.values()]
+          .filter((u) => u.companyId === companyId && u.role === "DRIVER" && u.status !== "BLOCKED" && !linked.has(u.id))
+          .map((u) => ({ id: u.id, fullName: u.fullName, phone: u.phone }));
+      },
+    },
+    documents: {
+      async earliestExpiryByOwner(companyId, owner: DocumentOwner, ids) {
+        const result = new Map<string, Date>();
+        for (const doc of documents) {
+          const ownerId = owner === "vehicle" ? doc.vehicleId : doc.driverId;
+          if (doc.companyId !== companyId || doc.deletedAt !== null || doc.expiresAt === null || ownerId === null || !ids.includes(ownerId)) continue;
+          const current = result.get(ownerId);
+          if (current === undefined || doc.expiresAt < current) result.set(ownerId, doc.expiresAt);
+        }
+        return result;
+      },
+      async warnDays(companyId) {
+        return warnDays.get(companyId) ?? 30;
+      },
+      async listExpiring(companyId, until) {
+        return documents
+          .flatMap((doc) =>
+            doc.companyId === companyId && doc.deletedAt === null && doc.expiresAt !== null && doc.expiresAt <= until
+              ? [{ id: doc.id, type: "OTHER" as const, title: doc.title, expiresAt: doc.expiresAt, vehicleId: doc.vehicleId, driverId: doc.driverId, clientId: doc.clientId, orderId: doc.orderId }]
+              : [],
+          )
+          .sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime());
+      },
+    },
+    plans: {
+      async subscription(companyId) {
+        return subscriptions.get(companyId) ?? null;
+      },
+      async countActiveVehicles(companyId) {
+        return companyVehicles(companyId).filter((v) => v.isActive).length;
+      },
+      async countSeatUsers(companyId) {
+        return [...world.users.values()].filter((u) => u.companyId === companyId && (u.status === "ACTIVE" || u.status === "PENDING")).length;
+      },
+    },
+  };
+
+  const dispatch = (
+    handlers: {
+      list: (r: Request, d: DomainDeps) => Promise<Response>;
+      create: (r: Request, d: DomainDeps) => Promise<Response>;
+      get?: (r: Request, d: DomainDeps, id: string) => Promise<Response>;
+      update: (r: Request, d: DomainDeps, id: string) => Promise<Response>;
+      remove: (r: Request, d: DomainDeps, id: string) => Promise<Response>;
+    },
+    method: string,
+    request: Request,
+    id: string | undefined,
+  ): Promise<Response> => {
+    if (id === undefined) return method === "GET" ? handlers.list(request, deps) : handlers.create(request, deps);
+    if (method === "GET" && handlers.get !== undefined) return handlers.get(request, deps, id);
+    if (method === "PATCH") return handlers.update(request, deps, id);
+    if (method === "DELETE") return handlers.remove(request, deps, id);
+    return Promise.resolve(jsonResponse({ error: { code: "METHOD_NOT_ALLOWED" } }, 405));
+  };
+
+  const setPlan: DomainWorld["setPlan"] = (companyId, plan = TRIAL_PLAN, options = {}) => {
+    const trialEndsAt = options.trialEndsAt === undefined ? new Date(now().getTime() + 14 * DAY_MS) : options.trialEndsAt;
+    subscriptions.set(companyId, {
+      status: options.status ?? "TRIAL",
+      trialEndsAt,
+      currentPeriodEnd: new Date(now().getTime() + 14 * DAY_MS),
+      plan,
+    });
+  };
+
+  return {
+    world,
+    deps,
+    async call(method, path, options = {}) {
+      const request = jsonRequest(method, path, options);
+      const [, , resource, id] = new URL(request.url).pathname.split("/");
+      const verb = method.toUpperCase();
+      switch (resource) {
+        case "clients":
+          return dispatch({ list: handleListClients, create: handleCreateClient, get: handleGetClient, update: handleUpdateClient, remove: handleDeleteClient }, verb, request, id);
+        case "vehicles":
+          return dispatch({ list: handleListVehicles, create: handleCreateVehicle, get: handleGetVehicle, update: handleUpdateVehicle, remove: handleDeleteVehicle }, verb, request, id);
+        case "vehicle-kinds":
+          return dispatch({ list: handleListVehicleKinds, create: handleCreateVehicleKind, update: handleUpdateVehicleKind, remove: handleDeleteVehicleKind }, verb, request, id);
+        case "drivers":
+          if (id === "linkable-users") return handleLinkableUsers(request, deps);
+          return dispatch({ list: handleListDrivers, create: handleCreateDriver, get: handleGetDriver, update: handleUpdateDriver, remove: handleDeleteDriver }, verb, request, id);
+        case "plans":
+          return handlePlanUsage(request, deps);
+        default:
+          throw new Error(`no route for ${path}`);
+      }
+    },
+    async makeCompany(name, phone) {
+      const { companyId, ownerId } = world.addCompany(name, phone);
+      setPlan(companyId);
+      return { companyId, ownerId, cookie: await world.cookieFor(ownerId) };
+    },
+    async login(companyId, role, phone) {
+      const user = world.addUser({ companyId, role, phone });
+      return { userId: user.id, cookie: await world.cookieFor(user.id) };
+    },
+    setPlan,
+    clearSubscription: (companyId) => {
+      subscriptions.delete(companyId);
+    },
+    markInUse: (id) => {
+      inUse.add(id);
+    },
+    addClient(companyId, name, overrides = {}) {
+      const record: ClientRecord = {
+        id: nextId("client"), companyId, name, legalName: null, tin: null, contactPerson: null, phone: null, email: null,
+        address: null, city: null, country: "UZ", notes: null, isActive: true, createdAt: now(), updatedAt: now(), ...overrides,
+      };
+      clients.set(record.id, record);
+      return record;
+    },
+    addKind(companyId, code, overrides = {}) {
+      const record: VehicleKindRecord = {
+        id: nextId("kind"), companyId, code, name: code, nameRu: null, nameEn: null, sortOrder: 1, isActive: true,
+        createdAt: now(), updatedAt: now(), ...overrides,
+      };
+      kinds.set(record.id, record);
+      return record;
+    },
+    addVehicle(companyId, kindId, plate, overrides = {}) {
+      const record: VehicleRecord = {
+        id: nextId("vehicle"), companyId, kindId, kind: kindSummary(kindId), plate, make: null, model: null, year: null, vin: null,
+        capacityKg: 10_000, capacityVolumeM3: null, odometerKm: 0, gpsDeviceId: null, isActive: true, notes: null, ...overrides,
+      };
+      vehicles.set(record.id, record);
+      return record;
+    },
+    addDriver(companyId, fullName, phone, overrides = {}) {
+      const record: DriverRecord = {
+        id: nextId("driver"), companyId, fullName, phone, licenseNumber: null, licenseExpiresAt: null, hireDate: null,
+        userId: null, isActive: true, notes: null, user: null, ...overrides,
+      };
+      drivers.set(record.id, record);
+      return record;
+    },
+    addInvoice(companyId, clientId, row) {
+      invoices.push({ companyId, clientId, ...row });
+    },
+    addOrder(companyId, clientId, number) {
+      const type: OrderType = "LOCAL";
+      const status: OrderStatus = "NEW";
+      orders.push({
+        companyId, clientId, id: nextId("order"), number, type, status, originCity: "Toshkent", destinationCity: "Samarqand",
+        priceMinor: 1_500_000n, currency: "UZS", plannedPickupAt: now(),
+      });
+    },
+    addDocument(companyId, input) {
+      documents.push({
+        id: nextId("doc"), companyId, vehicleId: input.vehicleId ?? null, driverId: input.driverId ?? null, clientId: null, orderId: null,
+        title: input.title ?? "Document", expiresAt: input.expiresAt, deletedAt: input.deletedAt ?? null,
+      });
+    },
+  };
+}
+
+===== tests/helpers/documents.ts =====
+import type { InvoiceStatus, OrderStatus, OrderType, Role } from "@prisma/client";
+import { handlePublicVerify, handleDeleteDocument, handleDownloadDocument, handleGetDocument, handleListDocuments, handleOrderPdf, handleUpdateDocument, handleUploadDocument } from "@/server/documents/handlers";
+import type {
+  DocumentFileRepo, DocumentListQuery, DocumentRecord, DocumentsDeps, PdfOrderData, PublicDocumentFacts, VerifyDeps,
+} from "@/server/documents/ports";
+import { createMemoryStorage } from "@/server/documents/storage";
+import { jsonResponse } from "@/server/http";
+import { createDomainWorld, type DomainWorld } from "./domain";
+import { APP_URL, jsonRequest, type RequestOptions } from "./memory";
+
+export const PDF_BYTES = (extra = ""): Uint8Array => new TextEncoder().encode(`%PDF-1.4\n${extra}\n%%EOF`);
+export const PNG_BYTES = (): Uint8Array => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+export const JPG_BYTES = (): Uint8Array => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+
+export interface DocJson {
+  id: string;
+  type: string;
+  title: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  expiresAt: string | null;
+  expiry: string;
+  required: boolean;
+  orderId: string | null;
+  vehicleId: string | null;
+  driverId: string | null;
+  clientId: string | null;
+  notes: string | null;
+  qrToken: string;
+  verifyPath: string;
+}
+
+export interface DocSetup {
+  companyId: string;
+  ownerId: string;
+  cookie: string;
+  clientId: string;
+  vehicleId: string;
+  driverId: string;
+  localOrderId: string;
+  intlOrderId: string;
+}
+
+export interface UploadOptions {
+  cookie?: string;
+  bytes?: Uint8Array;
+  name?: string;
+  fields?: Record<string, string>;
+  origin?: string | null;
+  omitFile?: boolean;
+  extraFiles?: number;
+}
+
+export interface OrderSeed {
+  type?: OrderType;
+  status?: OrderStatus;
+  number?: string;
+  cmrNumber?: string | null;
+  clientName?: string;
+  driverName?: string | null;
+  plate?: string | null;
+}
+
+export interface DocumentsWorld {
+  dw: DomainWorld;
+  deps: DocumentsDeps;
+  verifyDeps: VerifyDeps;
+  storage: ReturnType<typeof createMemoryStorage>;
+  clock: { value: number };
+  state: { failNextCreate: boolean; publicLookups: number };
+  call(method: string, path: string, options?: RequestOptions): Promise<Response>;
+  upload(options?: UploadOptions): Promise<Response>;
+  uploadOk(setup: DocSetup, options?: UploadOptions): Promise<DocJson>;
+  setup(name: string, phone: string): Promise<DocSetup>;
+  login(companyId: string, role: Role, phone: string): Promise<{ userId: string; cookie: string }>;
+  addOrder(companyId: string, seed?: OrderSeed): string;
+  attachInvoice(documentId: string, invoice: { number: string; status: InvoiceStatus }): void;
+  storedRecord(documentId: string): DocumentRecord | undefined;
+}
+
+export const json = async <T>(response: Response): Promise<T> => (await response.json()) as T;
+
+export function createDocumentsWorld(): DocumentsWorld {
+  const dw = createDomainWorld();
+  const storage = createMemoryStorage();
+  const state = { failNextCreate: false, publicLookups: 0 };
+  const docs = new Map<string, { record: DocumentRecord; deletedAt: Date | null }>();
+  const orders = new Map<string, { companyId: string; data: PdfOrderData }>();
+  const invoices = new Map<string, { number: string; status: InvoiceStatus }>();
+  const clock = dw.world.clock;
+  let seq = 0;
+  const now = (): Date => dw.world.deps.now();
+
+  const uuid = (): string => {
+    seq += 1;
+    return `00000000-0000-4000-8000-${String(seq).padStart(12, "0")}`;
+  };
+
+  const matchesList = (record: DocumentRecord, query: DocumentListQuery): boolean => {
+    const needle = query.q === null ? null : query.q.toLowerCase();
+    const expiry = record.expiresAt;
+    return (
+      (query.type === null || record.type === query.type) &&
+      (query.orderId === null || record.orderId === query.orderId) &&
+      (query.vehicleId === null || record.vehicleId === query.vehicleId) &&
+      (query.clientId === null || record.clientId === query.clientId) &&
+      (query.onlyDriverId !== null ? record.driverId === query.onlyDriverId : query.driverId === null || record.driverId === query.driverId) &&
+      (query.expiry !== "expired" || (expiry !== null && expiry.getTime() < query.today.getTime())) &&
+      (query.expiry !== "soon" || (expiry !== null && expiry.getTime() >= query.today.getTime() && expiry.getTime() <= query.soonUntil.getTime())) &&
+      (needle === null || record.title.toLowerCase().includes(needle) || record.fileName.toLowerCase().includes(needle))
+    );
+  };
+
+  const files: DocumentFileRepo = {
+    async list(companyId, query) {
+      const rows = [...docs.values()]
+        .filter((entry) => entry.record.companyId === companyId && entry.deletedAt === null && matchesList(entry.record, query))
+        .map((entry) => entry.record)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
+      return { items: rows.slice(query.offset, query.offset + query.limit).map((row) => ({ ...row })), total: rows.length };
+    },
+    async find(companyId, id) {
+      const entry = docs.get(id);
+      return entry !== undefined && entry.record.companyId === companyId && entry.deletedAt === null ? { ...entry.record } : null;
+    },
+    async create(companyId, input) {
+      if (state.failNextCreate) {
+        state.failNextCreate = false;
+        throw new Error("database is down");
+      }
+      seq += 1;
+      const record: DocumentRecord = { ...input, id: `doc_t${seq}`, companyId, invoiceId: null, createdAt: now(), updatedAt: now() };
+      docs.set(record.id, { record, deletedAt: null });
+      return { ...record };
+    },
+    async update(companyId, id, patch) {
+      const entry = docs.get(id);
+      if (entry === undefined || entry.record.companyId !== companyId || entry.deletedAt !== null) return null;
+      Object.assign(entry.record, Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)));
+      return { ...entry.record };
+    },
+    async softDelete(companyId, id, at) {
+      const entry = docs.get(id);
+      if (entry === undefined || entry.record.companyId !== companyId || entry.deletedAt !== null) return false;
+      entry.deletedAt = at;
+      return true;
+    },
+    async checkLinks(companyId, links) {
+      const order = links.orderId === null ? null : orders.get(links.orderId);
+      return {
+        orderOk: links.orderId === null || (order !== undefined && order !== null && order.companyId === companyId),
+        vehicleOk: links.vehicleId === null || (await dw.deps.vehicles.findById(companyId, links.vehicleId)) !== null,
+        driverOk: links.driverId === null || (await dw.deps.drivers.findById(companyId, links.driverId)) !== null,
+        clientOk: links.clientId === null || (await dw.deps.clients.findById(companyId, links.clientId)) !== null,
+      };
+    },
+    async findPublicFacts(qrToken): Promise<PublicDocumentFacts | null> {
+      state.publicLookups += 1;
+      const entry = [...docs.values()].find((candidate) => candidate.record.qrToken === qrToken && candidate.deletedAt === null);
+      if (entry === undefined) return null;
+      const company = await dw.world.deps.companies.findById(entry.record.companyId);
+      if (company === null) return null;
+      const order = entry.record.orderId === null ? undefined : orders.get(entry.record.orderId);
+      const invoice = invoices.get(entry.record.id);
+      return {
+        type: entry.record.type,
+        expiresAt: entry.record.expiresAt,
+        companyName: company.name,
+        orderNumber: order === undefined ? null : order.data.order.number,
+        orderCmrNumber: order === undefined ? null : order.data.order.cmrNumber,
+        invoiceNumber: invoice === undefined ? null : invoice.number,
+        invoiceStatus: invoice === undefined ? null : invoice.status,
+      };
+    },
+    async orderForPdf(companyId, orderId) {
+      const order = orders.get(orderId);
+      return order !== undefined && order.companyId === companyId ? order.data : null;
+    },
+    async recentOrders(companyId, limit) {
+      return [...orders.values()]
+        .filter((order) => order.companyId === companyId && order.data.order.status !== "CANCELLED")
+        .slice(0, limit)
+        .map(({ data }) => ({ id: data.order.id, number: data.order.number, type: data.order.type, status: data.order.status, clientName: data.client.name }));
+    },
+  };
+
+  const deps: DocumentsDeps = { ...dw.deps, files, storage, randomUuid: uuid };
+  const verifyDeps: VerifyDeps = { files, now };
+
+  const dispatch = async (request: Request): Promise<Response> => {
+    const parts = new URL(request.url).pathname.split("/").filter(Boolean);
+    const [, area, second, third] = parts;
+    const verb = request.method.toUpperCase();
+    if (area === "public" && second === "verify" && third !== undefined) return handlePublicVerify(request, verifyDeps, third);
+    if (area === "documents") {
+      if (second === undefined) return verb === "GET" ? handleListDocuments(request, deps) : handleUploadDocument(request, deps);
+      if ((second === "ttn" || second === "cmr") && third !== undefined) return handleOrderPdf(request, deps, third, second);
+      if (parts[3] === "file") return handleDownloadDocument(request, deps, second);
+      if (verb === "GET") return handleGetDocument(request, deps, second);
+      if (verb === "PATCH") return handleUpdateDocument(request, deps, second);
+      if (verb === "DELETE") return handleDeleteDocument(request, deps, second);
+    }
+    return jsonResponse({ error: { code: "NO_ROUTE" } }, 404);
+  };
+
+  const world: DocumentsWorld = {
+    dw,
+    deps,
+    verifyDeps,
+    storage,
+    clock,
+    state,
+    call: (method, path, options) => dispatch(jsonRequest(method, path, options)),
+    upload(options = {}) {
+      const form = new FormData();
+      if (options.omitFile !== true) {
+        const bytes = options.bytes ?? PDF_BYTES();
+        form.append("file", new File([new Uint8Array(bytes)], options.name ?? "hujjat.pdf", { type: "application/pdf" }));
+        for (let extra = 0; extra < (options.extraFiles ?? 0); extra += 1) form.append("file", new File([new Uint8Array(bytes)], `extra${extra}.pdf`));
+      }
+      for (const [key, value] of Object.entries(options.fields ?? { type: "OTHER", title: "Shartnoma" })) form.append(key, value);
+      const headers = new Headers();
+      if (options.cookie !== undefined) headers.set("cookie", options.cookie);
+      if (options.origin !== null) headers.set("origin", options.origin ?? APP_URL);
+      return dispatch(new Request(`${APP_URL}/api/documents`, { method: "POST", headers, body: form }));
+    },
+    async uploadOk(setup, options = {}) {
+      const response = await world.upload({ cookie: setup.cookie, ...options });
+      if (response.status !== 201) throw new Error(`upload failed: ${response.status} ${await response.text()}`);
+      return (await json<{ document: DocJson }>(response)).document;
+    },
+    async setup(name, phone) {
+      const owner = await dw.makeCompany(name, phone);
+      const kind = dw.addKind(owner.companyId, "TRUCK");
+      const vehicle = dw.addVehicle(owner.companyId, kind.id, `01${name.charAt(0)}111AA`);
+      const driver = dw.addDriver(owner.companyId, `${name} Driver`, `+99890111${phone.slice(-4)}`);
+      const client = dw.addClient(owner.companyId, `${name} Client`);
+      const localOrderId = world.addOrder(owner.companyId, { number: `${name}-LOCAL-1`, clientName: client.name });
+      const intlOrderId = world.addOrder(owner.companyId, { number: `${name}-INTL-1`, type: "INTERNATIONAL", cmrNumber: `CMR-${name}-1`, clientName: client.name });
+      return { companyId: owner.companyId, ownerId: owner.ownerId, cookie: owner.cookie, clientId: client.id, vehicleId: vehicle.id, driverId: driver.id, localOrderId, intlOrderId };
+    },
+    login: (companyId, role, phone) => dw.login(companyId, role, phone),
+    addOrder(companyId, seed = {}) {
+      seq += 1;
+      const id = `order_t${seq}`;
+      const type = seed.type ?? "LOCAL";
+      const data: PdfOrderData = {
+        company: { name: "Namuna Yuk", legalName: "Namuna Yuk MChJ", tin: "123456789", address: "Amir Temur 1", city: "Toshkent", phone: "+998901234567", timezone: "Asia/Tashkent" },
+        client: { name: seed.clientName ?? "Client", legalName: null, tin: null, address: null, city: "Samarqand" },
+        order: {
+          id, number: seed.number ?? `2026-${String(seq).padStart(6, "0")}`, type, status: seed.status ?? "NEW", cmrNumber: seed.cmrNumber ?? null,
+          cargoDescription: "Konteyner yuki", weightKg: 10_000, volumeM3: null,
+          originCountry: "UZ", originCity: "Toshkent", originAddress: null,
+          destinationCountry: type === "LOCAL" ? "UZ" : "KZ", destinationCity: type === "LOCAL" ? "Samarqand" : "Almaty", destinationAddress: null,
+          plannedPickupAt: new Date(Date.UTC(2026, 10, 26, 8)), plannedDeliveryAt: new Date(Date.UTC(2026, 10, 27, 8)),
+          actualPickupAt: null, actualDeliveryAt: null,
+          borderCrossing: type === "LOCAL" ? null : "Gisht Kuprik", customsNotes: null, notes: null,
+        },
+        vehicle: seed.plate === null ? null : { plate: seed.plate ?? "01A111AA", make: null, model: null },
+        driver: seed.driverName === null ? null : { fullName: seed.driverName ?? "Driver One", licenseNumber: null },
+      };
+      orders.set(id, { companyId, data });
+      return id;
+    },
+    attachInvoice(documentId, invoice) {
+      invoices.set(documentId, invoice);
+    },
+    storedRecord: (documentId) => docs.get(documentId)?.record,
+  };
+  return world;
+}
+
+
+===== src/server/documents/ports.ts =====
+import type { DocumentType, InvoiceStatus, OrderStatus, OrderType } from "@prisma/client";
+import type { DomainDeps, Page } from "@/server/domain/ports";
+import type { DocumentStorage } from "./storage";
+
+export interface DocumentLinks {
+  orderId: string | null;
+  vehicleId: string | null;
+  driverId: string | null;
+  clientId: string | null;
+}
+
+export interface DocumentRecord extends DocumentLinks {
+  id: string;
+  companyId: string;
+  type: DocumentType;
+  title: string;
+  fileKey: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  expiresAt: Date | null;
+  required: boolean;
+  qrToken: string;
+  invoiceId: string | null;
+  uploadedById: string | null;
+  notes: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface NewDocument extends DocumentLinks {
+  type: DocumentType;
+  title: string;
+  fileKey: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  expiresAt: Date | null;
+  required: boolean;
+  qrToken: string;
+  uploadedById: string;
+  notes: string | null;
+}
+
+export interface DocumentPatch {
+  title?: string;
+  expiresAt?: Date | null;
+  required?: boolean;
+  notes?: string | null;
+}
+
+export interface DocumentListQuery extends DocumentLinks {
+  q: string | null;
+  type: DocumentType | null;
+  /** "expired": expiry before today; "soon": expiry from today up to `soonUntil`. */
+  expiry: "expired" | "soon" | null;
+  today: Date;
+  soonUntil: Date;
+  /** Set for drivers: only documents linked to this driver profile. */
+  onlyDriverId: string | null;
+  limit: number;
+  offset: number;
+}
+
+/** The only facts the public check page may see. Nothing else is ever selected for it. */
+export interface PublicDocumentFacts {
+  type: DocumentType;
+  expiresAt: Date | null;
+  companyName: string;
+  orderNumber: string | null;
+  orderCmrNumber: string | null;
+  invoiceNumber: string | null;
+  invoiceStatus: InvoiceStatus | null;
+}
+
+export interface PdfCompany {
+  name: string;
+  legalName: string | null;
+  tin: string | null;
+  address: string | null;
+  city: string | null;
+  phone: string | null;
+  timezone: string;
+}
+
+export interface PdfOrderData {
+  company: PdfCompany;
+  client: { name: string; legalName: string | null; tin: string | null; address: string | null; city: string | null };
+  order: {
+    id: string;
+    number: string;
+    type: OrderType;
+    status: OrderStatus;
+    cmrNumber: string | null;
+    cargoDescription: string;
+    weightKg: number;
+    volumeM3: number | null;
+    originCountry: string;
+    originCity: string;
+    originAddress: string | null;
+    destinationCountry: string;
+    destinationCity: string;
+    destinationAddress: string | null;
+    plannedPickupAt: Date;
+    plannedDeliveryAt: Date;
+    actualPickupAt: Date | null;
+    actualDeliveryAt: Date | null;
+    borderCrossing: string | null;
+    customsNotes: string | null;
+    notes: string | null;
+  };
+  vehicle: { plate: string; make: string | null; model: string | null } | null;
+  driver: { fullName: string; licenseNumber: string | null } | null;
+}
+
+export interface OrderChoice {
+  id: string;
+  number: string;
+  type: OrderType;
+  status: OrderStatus;
+  clientName: string;
+}
+
+export interface LinkCheck {
+  orderOk: boolean;
+  vehicleOk: boolean;
+  driverOk: boolean;
+  clientOk: boolean;
+}
+
+// Every method takes companyId first and only touches that company's rows, except findPublicFacts:
+// the unguessable qrToken is the capability there, and it returns a narrow projection.
+export interface DocumentFileRepo {
+  list(companyId: string, query: DocumentListQuery): Promise<Page<DocumentRecord>>;
+  find(companyId: string, id: string): Promise<DocumentRecord | null>;
+  create(companyId: string, input: NewDocument): Promise<DocumentRecord>;
+  update(companyId: string, id: string, patch: DocumentPatch): Promise<DocumentRecord | null>;
+  /** Soft delete; the stored file stays for the retention job. */
+  softDelete(companyId: string, id: string, at: Date): Promise<boolean>;
+  checkLinks(companyId: string, links: DocumentLinks): Promise<LinkCheck>;
+  findPublicFacts(qrToken: string): Promise<PublicDocumentFacts | null>;
+  orderForPdf(companyId: string, orderId: string): Promise<PdfOrderData | null>;
+  recentOrders(companyId: string, limit: number): Promise<OrderChoice[]>;
+}
+
+export interface DocumentsDeps extends DomainDeps {
+  readonly files: DocumentFileRepo;
+  readonly storage: DocumentStorage;
+  readonly randomUuid: () => string;
+}
+
+export type VerifyDeps = Pick<DocumentsDeps, "files" | "now">;
+
+export interface DocumentsActor {
+  companyId: string;
+  userId: string;
+  role: import("@prisma/client").Role;
+  /** The Driver profile linked to the user; only set for the DRIVER role. */
+  driverId: string | null;
+}
+
+/** What read-only paths need from the caller; pages do not have a user id at hand. */
+export type DocumentsReader = Pick<DocumentsActor, "companyId" | "role" | "driverId">;
+
+
+===== src/server/documents/deps.ts =====
+import { randomUUID } from "node:crypto";
+import { prisma } from "@/lib/prisma";
+import { getDomainDeps } from "@/server/domain/deps";
+import type { DocumentsDeps } from "./ports";
+import { createDocumentFileRepo } from "./prisma-repos";
+import { createStorageFromEnv } from "./storage";
+
+let cached: DocumentsDeps | undefined;
+
+/** Reuses the domain composition root; adds the document repo and the storage chosen by STORAGE_DRIVER. */
+export function getDocumentsDeps(): DocumentsDeps {
+  if (cached !== undefined) return cached;
+  const domain = getDomainDeps();
+  cached = {
+    ...domain,
+    files: createDocumentFileRepo(prisma),
+    storage: createStorageFromEnv({ STORAGE_DRIVER: process.env.STORAGE_DRIVER, STORAGE_LOCAL_DIR: process.env.STORAGE_LOCAL_DIR }),
+    randomUuid: randomUUID,
+  };
+  return cached;
+}
+
+
+===== src/server/documents/service.ts =====
+import type { DocumentType } from "@prisma/client";
+import type { Page } from "@/server/domain/ports";
+import { notFound } from "@/server/domain/http";
+import { ApiError } from "@/server/http";
+import { inspectUpload, safeDisplayName } from "./file-check";
+import { buildCmrPdf } from "./pdf-cmr";
+import { buildTtnPdf } from "./pdf-ttn";
+import type { DocumentLinks, DocumentPatch, DocumentRecord, DocumentsActor, DocumentsDeps, DocumentsReader, OrderChoice } from "./ports";
+import { linksOf, type ParsedListParams, type UploadFields } from "./schema";
+import { buildStorageKey } from "./storage";
+import { isExpiredAt } from "./verify";
+
+const DAY_MS = 86_400_000;
+
+export type ExpiryState = "none" | "ok" | "soon" | "expired";
+
+export function expiryState(expiresAt: Date | null, now: Date, warnDays: number): ExpiryState {
+  if (expiresAt === null) return "none";
+  if (isExpiredAt(expiresAt, now)) return "expired";
+  return expiresAt.getTime() - now.getTime() <= warnDays * DAY_MS ? "soon" : "ok";
+}
+
+const startOfUtcDay = (date: Date): Date => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+
+/** Documents that describe a vehicle or a driver need that owner; CMR and TTN need their order (the public page shows its number). */
+export function linkRuleIssue(type: DocumentType, links: DocumentLinks): { path: string; message: string } | null {
+  if (type === "DRIVER_LICENSE" && links.driverId === null) return { path: "driverId", message: "REQUIRED" };
+  if ((type === "VEHICLE_REGISTRATION" || type === "INSURANCE") && links.vehicleId === null) return { path: "vehicleId", message: "REQUIRED" };
+  if ((type === "CMR" || type === "TTN") && links.orderId === null) return { path: "orderId", message: "REQUIRED" };
+  return null;
+}
+
+function assertDriverMayRead(actor: DocumentsReader, record: DocumentRecord): void {
+  if (actor.role === "DRIVER" && (actor.driverId === null || record.driverId !== actor.driverId)) throw notFound();
+}
+
+export interface UploadInput {
+  bytes: Uint8Array;
+  declaredName: string;
+  fields: UploadFields;
+}
+
+export interface DocumentView {
+  record: DocumentRecord;
+  expiry: ExpiryState;
+}
+
+export async function uploadDocument(deps: DocumentsDeps, actor: DocumentsActor, input: UploadInput): Promise<DocumentView> {
+  const check = inspectUpload(input.bytes);
+  if (!check.ok) {
+    const status = check.code === "FILE_TOO_LARGE" ? 413 : check.code === "UNSUPPORTED_FILE_TYPE" ? 415 : 400;
+    throw new ApiError(status, check.code);
+  }
+
+  const links = linksOf(input.fields);
+  const issue = linkRuleIssue(input.fields.type, links);
+  if (issue !== null) throw new ApiError(400, "VALIDATION_FAILED", { issues: [issue] });
+
+  const linkCheck = await deps.files.checkLinks(actor.companyId, links);
+  if (!linkCheck.orderOk) throw new ApiError(404, "ORDER_NOT_FOUND");
+  if (!linkCheck.vehicleOk) throw new ApiError(404, "VEHICLE_NOT_FOUND");
+  if (!linkCheck.driverOk) throw new ApiError(404, "DRIVER_NOT_FOUND");
+  if (!linkCheck.clientOk) throw new ApiError(404, "CLIENT_NOT_FOUND");
+
+  const fileKey = buildStorageKey(actor.companyId, deps.now().getUTCFullYear(), deps.randomUuid(), check.ext);
+  await deps.storage.put(fileKey, input.bytes);
+  try {
+    const record = await deps.files.create(actor.companyId, {
+      ...links,
+      type: input.fields.type,
+      title: input.fields.title,
+      fileKey,
+      fileName: safeDisplayName(input.declaredName, check.ext),
+      mimeType: check.mime,
+      sizeBytes: input.bytes.length,
+      expiresAt: input.fields.expiresAt ?? null,
+      required: input.fields.required ?? false,
+      qrToken: deps.randomUuid(),
+      uploadedById: actor.userId,
+      notes: input.fields.notes ?? null,
+    });
+    const warnDays = await deps.documents.warnDays(actor.companyId);
+    return { record, expiry: expiryState(record.expiresAt, deps.now(), warnDays) };
+  } catch (error) {
+    await deps.storage.delete(fileKey).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function listDocuments(deps: DocumentsDeps, actor: DocumentsReader, params: ParsedListParams): Promise<Page<DocumentView>> {
+  if (actor.role === "DRIVER" && actor.driverId === null) return { items: [], total: 0 };
+  const now = deps.now();
+  const warnDays = await deps.documents.warnDays(actor.companyId);
+  const today = startOfUtcDay(now);
+  const page = await deps.files.list(actor.companyId, {
+    ...params,
+    today,
+    soonUntil: new Date(today.getTime() + warnDays * DAY_MS),
+    onlyDriverId: actor.role === "DRIVER" ? actor.driverId : null,
+  });
+  return { items: page.items.map((record) => ({ record, expiry: expiryState(record.expiresAt, now, warnDays) })), total: page.total };
+}
+
+export async function getDocument(deps: DocumentsDeps, actor: DocumentsReader, id: string): Promise<DocumentView> {
+  const record = await deps.files.find(actor.companyId, id);
+  if (record === null) throw notFound();
+  assertDriverMayRead(actor, record);
+  const warnDays = await deps.documents.warnDays(actor.companyId);
+  return { record, expiry: expiryState(record.expiresAt, deps.now(), warnDays) };
+}
+
+export async function updateDocument(deps: DocumentsDeps, actor: DocumentsActor, id: string, patch: DocumentPatch): Promise<DocumentView> {
+  const updated = await deps.files.update(actor.companyId, id, patch);
+  if (updated === null) throw notFound();
+  const warnDays = await deps.documents.warnDays(actor.companyId);
+  return { record: updated, expiry: expiryState(updated.expiresAt, deps.now(), warnDays) };
+}
+
+export async function deleteDocument(deps: DocumentsDeps, actor: DocumentsActor, id: string): Promise<void> {
+  if (!(await deps.files.softDelete(actor.companyId, id, deps.now()))) throw notFound();
+}
+
+export async function readDocumentFile(
+  deps: DocumentsDeps,
+  actor: DocumentsActor,
+  id: string,
+): Promise<{ record: DocumentRecord; bytes: Uint8Array }> {
+  const { record } = await getDocument(deps, actor, id);
+  const bytes = await deps.storage.get(record.fileKey);
+  if (bytes === null) throw new ApiError(404, "FILE_MISSING");
+  return { record, bytes };
+}
+
+export type OrderPdfKind = "ttn" | "cmr";
+
+export async function buildOrderPdf(
+  deps: DocumentsDeps,
+  actor: DocumentsActor,
+  orderId: string,
+  kind: OrderPdfKind,
+): Promise<{ bytes: Uint8Array; fileName: string }> {
+  const data = await deps.files.orderForPdf(actor.companyId, orderId);
+  if (data === null) throw notFound();
+  if (data.order.status === "CANCELLED") throw new ApiError(409, "ORDER_CANCELLED");
+  if (kind === "cmr" && data.order.type !== "INTERNATIONAL") throw new ApiError(409, "CMR_ONLY_INTERNATIONAL");
+  const generatedAt = deps.now();
+  const bytes = kind === "ttn" ? await buildTtnPdf(data, generatedAt) : await buildCmrPdf(data, generatedAt);
+  const safeNumber = data.order.number.replace(/[^A-Za-z0-9-]+/g, "_");
+  return { bytes, fileName: `${kind.toUpperCase()}-draft-${safeNumber}.pdf` };
+}
+
+export function listRecentOrders(deps: DocumentsDeps, companyId: string, limit: number): Promise<OrderChoice[]> {
+  return deps.files.recentOrders(companyId, limit);
+}
+
+
+===== src/app/api/documents/route.ts =====
+import { getDocumentsDeps } from "@/server/documents/deps";
+import { handleListDocuments, handleUploadDocument } from "@/server/documents/handlers";
+
+export const runtime = "nodejs";
+
+export const GET = (request: Request): Promise<Response> => handleListDocuments(request, getDocumentsDeps());
+export const POST = (request: Request): Promise<Response> => handleUploadDocument(request, getDocumentsDeps());
+
+
+===== src/middleware.ts =====
+import { NextResponse, type NextRequest } from "next/server";
+import { SESSION_COOKIE, isProtectedPath } from "@/lib/auth-paths";
+
+/**
+ * A convenience redirect only: it checks that a session cookie exists, nothing more. The real
+ * check (session in Redis, user status, permission matrix) runs on the server in the guards,
+ * for every API route and every data load.
+ */
+export function middleware(request: NextRequest): NextResponse {
+  const { pathname, search } = request.nextUrl;
+  if (!isProtectedPath(pathname)) return NextResponse.next();
+
+  const session = request.cookies.get(SESSION_COOKIE)?.value;
+  if (session !== undefined && session !== "") return NextResponse.next();
+
+  const url = request.nextUrl.clone();
+  url.pathname = "/login";
+  url.search = "";
+  url.searchParams.set("next", `${pathname}${search}`);
+  return NextResponse.redirect(url);
+}
+
+export const config = {
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"],
+};
+
+===== src/lib/auth-paths.ts =====
+export const SESSION_COOKIE = "tms_session";
+export const SIGNUP_COOKIE = "tms_signup";
+export const DEFAULT_AFTER_LOGIN_PATH = "/dashboard";
+
+export const PROTECTED_PREFIXES: readonly string[] = [
+  "/dashboard",
+  "/orders",
+  "/cargo-board",
+  "/schedule",
+  "/clients",
+  "/vehicles",
+  "/drivers",
+  "/documents",
+  "/invoices",
+  "/payments",
+  "/expenses",
+  "/payroll",
+  "/fuel",
+  "/maintenance",
+  "/inventory",
+  "/reports",
+  "/calculator",
+  "/routing",
+  "/tracking",
+  "/notifications",
+  "/onboarding",
+  "/settings",
+  "/superadmin",
+];
+
+export function isProtectedPath(pathname: string): boolean {
+  return PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
+/** Only same-site relative paths are accepted as a post-login target (blocks open redirects). */
+export function safeNextPath(value: string | null | undefined): string {
+  if (value === null || value === undefined) return DEFAULT_AFTER_LOGIN_PATH;
+  if (value.length > 300 || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+    return DEFAULT_AFTER_LOGIN_PATH;
+  }
+  if (value === "/api" || value.startsWith("/api/")) return DEFAULT_AFTER_LOGIN_PATH;
+  if ([...value].some((char) => char.charCodeAt(0) < 32)) return DEFAULT_AFTER_LOGIN_PATH;
+  return value;
+}
+
+===== prisma models and enums =====
+model Invoice {
+  id                 String        @id @default(cuid())
+  companyId          String
+  number             String
+  clientId           String
+  status             InvoiceStatus @default(DRAFT)
+  currency           Currency
+  exchangeRateScaled BigInt        @default(1000000) // invoice currency -> base currency, scale 1_000_000, snapshot at issue
+  issueDate          DateTime
+  dueDate            DateTime?
+  subtotalMinor      BigInt
+  taxRateBps         Int           @default(0) // basis points, 1200 = 12%
+  taxMinor           BigInt        @default(0)
+  totalMinor         BigInt
+  notes              String?
+  sentAt             DateTime?
+  voidedAt           DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client    Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  items     InvoiceItem[]
+  payments  Payment[]
+  documents Document[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([companyId, clientId])
+  @@index([companyId, dueDate])
+}
+model Payment {
+  id                 String        @id @default(cuid())
+  companyId          String
+  invoiceId          String
+  amountMinor        BigInt // in the currency actually paid
+  currency           Currency
+  exchangeRateScaled BigInt        @default(1000000) // paid currency -> invoice currency, scale 1_000_000
+  appliedMinor       BigInt // amountMinor * exchangeRateScaled / 1_000_000, in invoice currency
+  method             PaymentMethod
+  paidAt             DateTime
+  reference          String?
+  notes              String?
+  recordedById       String?
+  voidedAt           DateTime?
+  createdAt          DateTime      @default(now())
+
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice    Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  recordedBy User?   @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, invoiceId])
+  @@index([companyId, paidAt])
+}
+model Order {
+  id                 String      @id @default(cuid())
+  companyId          String
+  number             String
+  type               OrderType
+  status             OrderStatus @default(NEW)
+  clientId           String
+  vehicleId          String?
+  driverId           String?
+  cargoCategoryId    String
+  cargoDescription   String
+  weightKg           Int
+  volumeM3           Decimal?    @db.Decimal(10, 2)
+  priceMinor         BigInt
+  currency           Currency
+  originCountry      String      @default("UZ")
+  originCity         String
+  originAddress      String?
+  originLat          Float?
+  originLng          Float?
+  destinationCountry String      @default("UZ")
+  destinationCity    String
+  destinationAddress String?
+  destinationLat     Float?
+  destinationLng     Float?
+  plannedPickupAt    DateTime
+  plannedDeliveryAt  DateTime
+  actualPickupAt     DateTime?
+  actualDeliveryAt   DateTime?
+  borderCrossing     String? // INTERNATIONAL only (validated in service)
+  customsNotes       String? // INTERNATIONAL only
+  cmrNumber          String? // INTERNATIONAL only
+  notes              String?
+  cancelledAt        DateTime?
+  cancelReason       String?
+  createdById        String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client        Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  vehicle       Vehicle?      @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver        Driver?       @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  cargoCategory CargoCategory @relation(fields: [cargoCategoryId], references: [id], onDelete: Restrict)
+  createdBy     User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  events        OrderEvent[]
+  documents     Document[]
+  expenses      Expense[]
+  fuelLogs      FuelLog[]
+  invoiceItems  InvoiceItem[]
+  trackingLinks TrackingLink[]
+  routePlans    RoutePlan[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([companyId, type])
+  @@index([companyId, clientId])
+  @@index([companyId, driverId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, plannedPickupAt])
+  @@index([companyId, cmrNumber])
+}
+model Company {
+  id                String   @id @default(cuid())
+  name              String
+  legalName         String?
+  tin               String?
+  phone             String?
+  email             String?
+  address           String?
+  city              String?
+  baseCurrency      Currency @default(UZS)
+  defaultLocale     Locale   @default(UZ)
+  timezone          String   @default("Asia/Tashkent")
+  logoKey           String?
+  nextOrderNumber   Int      @default(1)
+  nextInvoiceNumber Int      @default(1)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+
+  users                   User[]
+  rolePermissions         RolePermission[]
+  clients                 Client[]
+  vehicleKinds            VehicleKind[]
+  vehicles                Vehicle[]
+  drivers                 Driver[]
+  cargoCategories         CargoCategory[]
+  cargoVehicleRules       CargoVehicleRule[]
+  orders                  Order[]
+  orderEvents             OrderEvent[]
+  documents               Document[]
+  documentPolicy          DocumentPolicy?
+  expenses                Expense[]
+  fuelLogs                FuelLog[]
+  maintenanceRecords      MaintenanceRecord[]
+  payrollEntries          PayrollEntry[]
+  invoices                Invoice[]
+  invoiceItems            InvoiceItem[]
+  payments                Payment[]
+  exchangeRates           ExchangeRate[]
+  exchangeRateHistory     ExchangeRateHistory[]
+  gpsIntegrations         GpsIntegration[]
+  gpsPoints               GpsPoint[]
+  trackingLinks           TrackingLink[]
+  rateCards               RateCard[]
+  routePlans              RoutePlan[]
+  inventoryItems          InventoryItem[]
+  stockMovements          StockMovement[]
+  subscription            Subscription?
+  subscriptionAddOns      SubscriptionAddOn[]
+  onboardingProgress      OnboardingProgress?
+  tourProgress            TourProgress[]
+  importJobs              ImportJob[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
+  telegramLinks           TelegramLink[]
+  smsLogs                 SmsLog[]
+  auditLogs               AuditLog[]
+
+  @@index([isActive])
+}
+model Client {
+  id            String   @id @default(cuid())
+  companyId     String
+  name          String
+  legalName     String?
+  tin           String?
+  contactPerson String?
+  phone         String?
+  email         String?
+  address       String?
+  city          String?
+  country       String   @default("UZ")
+  notes         String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  orders    Order[]
+  invoices  Invoice[]
+  documents Document[]
+  rateCards RateCard[]
+
+  @@unique([companyId, tin])
+  @@index([companyId, name])
+  @@index([companyId, isActive])
+}
+model Document {
+  id           String       @id @default(cuid())
+  companyId    String
+  type         DocumentType
+  title        String
+  fileKey      String
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  expiresAt    DateTime?
+  required     Boolean      @default(false)
+  qrToken      String       @unique @default(uuid()) // random v4, used by public verification page
+  orderId      String?
+  vehicleId    String?
+  driverId     String?
+  clientId     String?
+  invoiceId    String?
+  uploadedById String?
+  notes        String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  deletedAt    DateTime?
+
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order      Order?   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  vehicle    Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver     Driver?  @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  client     Client?  @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  invoice    Invoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  uploadedBy User?    @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, type])
+  @@index([companyId, expiresAt])
+  @@index([companyId, orderId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, driverId])
+  @@index([companyId, clientId])
+  @@index([companyId, invoiceId])
+}
+enum Currency {
+  UZS
+  USD
+  EUR
+  RUB
+}
+enum OrderType {
+  LOCAL
+  INTERNATIONAL
+}
+enum OrderStatus {
+  NEW
+  ASSIGNED
+  LOADING
+  IN_TRANSIT
+  DELIVERED
+  INVOICED
+  PAID
+  CANCELLED
+}
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  VOID
+}
+enum PaymentMethod {
+  CASH
+  TRANSFER
+  CARD
+  OTHER
+}
+enum OrderEventType {
+  CREATED
+  STATUS_CHANGE
+  ASSIGNMENT
+  NOTE
+  LOCATION
+  DOCUMENT
+}

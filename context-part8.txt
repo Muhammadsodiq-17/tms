@@ -1,0 +1,2864 @@
+﻿
+===== FILE: package.json =====
+
+{
+  "name": "yolnoma-tms",
+  "version": "0.2.0",
+  "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run test:e2e && npm run build",
+    "postinstall": "prisma generate",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "prisma db seed",
+    "db:reset": "prisma migrate reset",
+    "db:studio": "prisma studio"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.16.0",
+    "exceljs": "^4.4.0",
+    "ioredis": "^5.6.0",
+    "next": "^16.0.0",
+    "pdf-lib": "^1.17.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "socket.io": "^4.8.1",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "eslint": "^9.0.0",
+    "eslint-config-next": "^16.0.0",
+    "prisma": "^6.16.0",
+    "tailwindcss": "^4.1.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}
+
+===== FILE: tsconfig.json =====
+
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": false,
+    "skipLibCheck": true,
+    "strict": true,
+    "noFallthroughCasesInSwitch": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [{ "name": "next" }],
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts"
+  ],
+  "exclude": ["node_modules"]
+}
+
+===== FILE: next.config.ts =====
+
+import type { NextConfig } from "next";
+
+const config: NextConfig = {
+  reactStrictMode: true,
+  poweredByHeader: false,
+  serverExternalPackages: ["exceljs"],
+};
+
+export default config;
+
+===== FILE: vitest.config.ts =====
+
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  resolve: {
+    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+  },
+  test: {
+    environment: "node",
+    include: ["src/**/*.test.ts"],
+    env: {
+      DATABASE_URL: "postgresql://test:test@localhost:5432/test",
+      REDIS_URL: "redis://localhost:6379",
+      APP_URL: "http://localhost:3000",
+      SESSION_SECRET: "test-session-secret-at-least-32-chars-long",
+    },
+  },
+});
+
+===== FILE: playwright.config.ts =====
+
+import { defineConfig, devices } from "@playwright/test";
+
+const PORT = 3100;
+
+export default defineConfig({
+  testDir: "e2e",
+  timeout: 30_000,
+  fullyParallel: true,
+  forbidOnly: Boolean(process.env.CI),
+  retries: process.env.CI ? 1 : 0,
+  reporter: "list",
+  use: {
+    baseURL: `http://localhost:${PORT}`,
+    trace: "retain-on-failure",
+  },
+  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+    webServer: {
+    command: `npm run dev -- --port ${PORT}`,
+    url: `http://localhost:${PORT}`,
+    reuseExistingServer: !process.env.CI,
+    timeout: 120_000,
+    env: {
+      DATABASE_URL: "postgresql://e2e:e2e@localhost:5432/yolnoma_e2e",
+      REDIS_URL: "redis://localhost:6379",
+      APP_URL: `http://localhost:${PORT}`,
+      SESSION_SECRET: "e2e-only-secret-e2e-only-secret-e2e-only-secret-0123456789",
+    },
+  },
+});
+
+===== FILE: prisma\schema.prisma =====
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Enums в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+enum Role {
+  OWNER
+  MANAGER
+  DISPATCHER
+  ACCOUNTANT
+  STAFF
+  DRIVER
+  SUPERADMIN
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  BLOCKED
+}
+
+enum Locale {
+  UZ
+  RU
+  EN
+}
+
+enum Currency {
+  UZS
+  USD
+  EUR
+  RUB
+}
+
+enum OrderType {
+  LOCAL
+  INTERNATIONAL
+}
+
+enum OrderStatus {
+  NEW
+  ASSIGNED
+  LOADING
+  IN_TRANSIT
+  DELIVERED
+  INVOICED
+  PAID
+  CANCELLED
+}
+
+enum DocumentType {
+  CMR
+  TTN
+  POD
+  CONTRACT
+  INVOICE
+  CUSTOMS
+  VEHICLE_REGISTRATION
+  DRIVER_LICENSE
+  INSURANCE
+  OTHER
+}
+
+enum DocumentMode {
+  WARN_ONLY
+  BLOCK_EXPIRED
+  STRICT
+}
+
+enum ExpenseCategory {
+  FUEL
+  TOLL
+  REPAIR
+  SALARY
+  CUSTOMS
+  OTHER
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  VOID
+}
+
+enum PaymentMethod {
+  CASH
+  TRANSFER
+  CARD
+  OTHER
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  EXPIRED
+}
+
+enum MaintenanceType {
+  OIL
+  TIRES
+  INSPECTION
+  REPAIR
+  OTHER
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  SMS
+  PUSH
+  TELEGRAM
+}
+
+enum PermissionArea {
+  ORDERS
+  DRIVERS
+  VEHICLES
+  CLIENTS
+  FINANCE
+  REPORTS
+  DOCUMENTS
+  INVENTORY
+  SCHEDULE
+  CARGO_BOARD
+  ROUTING
+  SETTINGS
+  USERS
+}
+
+enum PermissionAction {
+  VIEW
+  EDIT
+  DELETE
+}
+
+enum AddOnCode {
+  GPS
+  ROUTING
+  ANALYTICS
+  INVENTORY
+  API_ACCESS
+}
+
+enum InviteVia {
+  PHONE
+  EMAIL
+}
+
+enum GpsPointSource {
+  TRACKER
+  DRIVER_PHONE
+}
+
+enum OrderEventType {
+  CREATED
+  STATUS_CHANGE
+  ASSIGNMENT
+  NOTE
+  LOCATION
+  DOCUMENT
+}
+
+enum StockMovementType {
+  IN
+  OUT
+  ADJUSTMENT
+}
+
+enum ImportKind {
+  CLIENTS
+  VEHICLES
+  DRIVERS
+  ORDERS
+  INVENTORY
+}
+
+enum ImportStatus {
+  PENDING
+  VALIDATING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum SmsStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Tenant root в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model Company {
+  id                String   @id @default(cuid())
+  name              String
+  legalName         String?
+  tin               String?
+  phone             String?
+  email             String?
+  address           String?
+  city              String?
+  baseCurrency      Currency @default(UZS)
+  defaultLocale     Locale   @default(UZ)
+  timezone          String   @default("Asia/Tashkent")
+  logoKey           String?
+  nextOrderNumber   Int      @default(1)
+  nextInvoiceNumber Int      @default(1)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+
+  users                   User[]
+  rolePermissions         RolePermission[]
+  clients                 Client[]
+  vehicleKinds            VehicleKind[]
+  vehicles                Vehicle[]
+  drivers                 Driver[]
+  cargoCategories         CargoCategory[]
+  cargoVehicleRules       CargoVehicleRule[]
+  orders                  Order[]
+  orderEvents             OrderEvent[]
+  documents               Document[]
+  documentPolicy          DocumentPolicy?
+  expenses                Expense[]
+  fuelLogs                FuelLog[]
+  maintenanceRecords      MaintenanceRecord[]
+  payrollEntries          PayrollEntry[]
+  invoices                Invoice[]
+  invoiceItems            InvoiceItem[]
+  payments                Payment[]
+  exchangeRates           ExchangeRate[]
+  exchangeRateHistory     ExchangeRateHistory[]
+  gpsIntegrations         GpsIntegration[]
+  gpsPoints               GpsPoint[]
+  trackingLinks           TrackingLink[]
+  rateCards               RateCard[]
+  routePlans              RoutePlan[]
+  inventoryItems          InventoryItem[]
+  stockMovements          StockMovement[]
+  subscription            Subscription?
+  subscriptionAddOns      SubscriptionAddOn[]
+  onboardingProgress      OnboardingProgress?
+  tourProgress            TourProgress[]
+  importJobs              ImportJob[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
+  telegramLinks           TelegramLink[]
+  smsLogs                 SmsLog[]
+  auditLogs               AuditLog[]
+
+  @@index([isActive])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Users and permissions в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model User {
+  id              String     @id @default(cuid())
+  companyId       String? // null only for SUPERADMIN
+  role            Role
+  status          UserStatus @default(PENDING)
+  fullName        String
+  phone           String?    @unique // sign-in identifier; null only while an email-only invite is pending
+  email           String?    @unique
+  passwordHash    String?
+  phoneVerifiedAt DateTime?
+  locale          Locale     @default(UZ)
+  inviteVia       InviteVia?
+  inviteTokenHash String?    @unique // SHA-256 hex of the invite token
+  inviteExpiresAt DateTime?
+  invitedById     String?
+  lastLoginAt     DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  company                 Company?                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invitedBy               User?                    @relation("UserInvites", fields: [invitedById], references: [id], onDelete: SetNull)
+  invitees                User[]                   @relation("UserInvites")
+  driver                  Driver?
+  ordersCreated           Order[]
+  orderEvents             OrderEvent[]
+  documentsUploaded       Document[]
+  paymentsRecorded        Payment[]
+  exchangeRatesUpdated    ExchangeRate[]
+  exchangeRateChanges     ExchangeRateHistory[]
+  trackingLinksCreated    TrackingLink[]
+  importJobs              ImportJob[]
+  tourProgress            TourProgress[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
+  telegramLink            TelegramLink?
+  smsLogs                 SmsLog[]
+  auditLogs               AuditLog[]
+
+  @@index([companyId, role])
+  @@index([companyId, status])
+  @@index([invitedById])
+}
+
+model RolePermission {
+  id        String           @id @default(cuid())
+  companyId String
+  role      Role
+  area      PermissionArea
+  action    PermissionAction
+  allowed   Boolean          @default(false) // OWNER rows are always allowed and rejected on edit (server rule)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, role, area, action])
+  @@index([companyId, role])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Clients в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model Client {
+  id            String   @id @default(cuid())
+  companyId     String
+  name          String
+  legalName     String?
+  tin           String?
+  contactPerson String?
+  phone         String?
+  email         String?
+  address       String?
+  city          String?
+  country       String   @default("UZ")
+  notes         String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  orders    Order[]
+  invoices  Invoice[]
+  documents Document[]
+  rateCards RateCard[]
+
+  @@unique([companyId, tin])
+  @@index([companyId, name])
+  @@index([companyId, isActive])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Fleet в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model VehicleKind {
+  id        String   @id @default(cuid())
+  companyId String
+  code      String
+  name      String
+  nameRu    String?
+  nameEn    String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vehicles          Vehicle[]
+  cargoVehicleRules CargoVehicleRule[]
+  rateCards         RateCard[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
+model Vehicle {
+  id               String   @id @default(cuid())
+  companyId        String
+  kindId           String
+  plate            String
+  make             String?
+  model            String?
+  year             Int?
+  vin              String?
+  capacityKg       Int
+  capacityVolumeM3 Decimal? @db.Decimal(10, 2)
+  odometerKm       Int      @default(0)
+  gpsDeviceId      String?
+  isActive         Boolean  @default(true)
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  kind               VehicleKind         @relation(fields: [kindId], references: [id], onDelete: Restrict)
+  orders             Order[]
+  documents          Document[]
+  expenses           Expense[]
+  fuelLogs           FuelLog[]
+  maintenanceRecords MaintenanceRecord[]
+  gpsPoints          GpsPoint[]
+  routePlans         RoutePlan[]
+  stockMovements     StockMovement[]
+
+  @@unique([companyId, plate])
+  @@unique([companyId, gpsDeviceId])
+  @@index([companyId, kindId])
+  @@index([companyId, isActive])
+}
+
+model Driver {
+  id                    String    @id @default(cuid())
+  companyId             String
+  userId                String?   @unique
+  fullName              String
+  phone                 String
+  licenseNumber         String?
+  licenseExpiresAt      DateTime?
+  hireDate              DateTime?
+  payCurrency           Currency  @default(UZS)
+  defaultBasePayMinor   BigInt    @default(0)
+  defaultPerTripPayMinor BigInt   @default(0)
+  isActive              Boolean   @default(true)
+  notes                 String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user           User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  orders         Order[]
+  documents      Document[]
+  expenses       Expense[]
+  fuelLogs       FuelLog[]
+  payrollEntries PayrollEntry[]
+  gpsPoints      GpsPoint[]
+  routePlans     RoutePlan[]
+
+  @@unique([companyId, phone])
+  @@index([companyId, isActive])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Cargo rules в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model CargoCategory {
+  id             String   @id @default(cuid())
+  companyId      String
+  code           String
+  name           String
+  nameRu         String?
+  nameEn         String?
+  isUnrestricted Boolean  @default(false) // "other": skips CargoVehicleRule check
+  sortOrder      Int      @default(0)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  orders            Order[]
+  cargoVehicleRules CargoVehicleRule[]
+  rateCards         RateCard[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
+model CargoVehicleRule {
+  id              String   @id @default(cuid())
+  companyId       String
+  cargoCategoryId String
+  vehicleKindId   String
+  allowed         Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  cargoCategory CargoCategory @relation(fields: [cargoCategoryId], references: [id], onDelete: Cascade)
+  vehicleKind   VehicleKind   @relation(fields: [vehicleKindId], references: [id], onDelete: Cascade)
+
+  @@unique([cargoCategoryId, vehicleKindId])
+  @@index([companyId, cargoCategoryId])
+  @@index([companyId, vehicleKindId])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Orders в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model Order {
+  id                 String      @id @default(cuid())
+  companyId          String
+  number             String
+  type               OrderType
+  status             OrderStatus @default(NEW)
+  clientId           String
+  vehicleId          String?
+  driverId           String?
+  cargoCategoryId    String
+  cargoDescription   String
+  weightKg           Int
+  volumeM3           Decimal?    @db.Decimal(10, 2)
+  priceMinor         BigInt
+  currency           Currency
+  originCountry      String      @default("UZ")
+  originCity         String
+  originAddress      String?
+  originLat          Float?
+  originLng          Float?
+  destinationCountry String      @default("UZ")
+  destinationCity    String
+  destinationAddress String?
+  destinationLat     Float?
+  destinationLng     Float?
+  plannedPickupAt    DateTime
+  plannedDeliveryAt  DateTime
+  actualPickupAt     DateTime?
+  actualDeliveryAt   DateTime?
+  borderCrossing     String? // INTERNATIONAL only (validated in service)
+  customsNotes       String? // INTERNATIONAL only
+  cmrNumber          String? // INTERNATIONAL only
+  notes              String?
+  cancelledAt        DateTime?
+  cancelReason       String?
+  createdById        String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client        Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  vehicle       Vehicle?      @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver        Driver?       @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  cargoCategory CargoCategory @relation(fields: [cargoCategoryId], references: [id], onDelete: Restrict)
+  createdBy     User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  events        OrderEvent[]
+  documents     Document[]
+  expenses      Expense[]
+  fuelLogs      FuelLog[]
+  invoiceItems  InvoiceItem[]
+  trackingLinks TrackingLink[]
+  routePlans    RoutePlan[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([companyId, type])
+  @@index([companyId, clientId])
+  @@index([companyId, driverId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, plannedPickupAt])
+  @@index([companyId, cmrNumber])
+}
+
+model OrderEvent {
+  id         String         @id @default(cuid())
+  companyId  String
+  orderId    String
+  type       OrderEventType
+  fromStatus OrderStatus?
+  toStatus   OrderStatus?
+  note       String?
+  lat        Float?
+  lng        Float?
+  actorId    String?
+  createdAt  DateTime       @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, orderId, createdAt])
+  @@index([companyId, createdAt])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Documents в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model Document {
+  id           String       @id @default(cuid())
+  companyId    String
+  type         DocumentType
+  title        String
+  fileKey      String
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  expiresAt    DateTime?
+  required     Boolean      @default(false)
+  qrToken      String       @unique @default(uuid()) // random v4, used by public verification page
+  orderId      String?
+  vehicleId    String?
+  driverId     String?
+  clientId     String?
+  invoiceId    String?
+  uploadedById String?
+  notes        String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  deletedAt    DateTime?
+
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order      Order?   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  vehicle    Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver     Driver?  @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  client     Client?  @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  invoice    Invoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  uploadedBy User?    @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, type])
+  @@index([companyId, expiresAt])
+  @@index([companyId, orderId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, driverId])
+  @@index([companyId, clientId])
+  @@index([companyId, invoiceId])
+}
+
+model DocumentPolicy {
+  id                  String         @id @default(cuid())
+  companyId           String         @unique
+  mode                DocumentMode   @default(WARN_ONLY)
+  warnDaysBeforeExpiry Int           @default(30)
+  requiredTypes       DocumentType[]
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Finance: costs в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model Expense {
+  id          String          @id @default(cuid())
+  companyId   String
+  category    ExpenseCategory
+  amountMinor BigInt
+  currency    Currency
+  incurredAt  DateTime
+  description String?
+  receiptKey  String?
+  orderId     String?
+  vehicleId   String?
+  driverId    String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order             Order?             @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  vehicle           Vehicle?           @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver            Driver?            @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  fuelLog           FuelLog?
+  maintenanceRecord MaintenanceRecord?
+
+  @@index([companyId, incurredAt])
+  @@index([companyId, category])
+  @@index([companyId, orderId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, driverId])
+}
+
+model FuelLog {
+  id         String   @id @default(cuid())
+  companyId  String
+  vehicleId  String
+  driverId   String?
+  orderId    String?
+  liters     Decimal  @db.Decimal(10, 2)
+  totalMinor BigInt
+  currency   Currency
+  odometerKm Int?
+  station    String?
+  fullTank   Boolean  @default(true)
+  filledAt   DateTime
+  expenseId  String?  @unique
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  company Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vehicle Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver  Driver?  @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  order   Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  expense Expense? @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, vehicleId, filledAt])
+  @@index([companyId, filledAt])
+}
+
+model MaintenanceRecord {
+  id                String          @id @default(cuid())
+  companyId         String
+  vehicleId         String
+  type              MaintenanceType
+  description       String?
+  performedAt       DateTime
+  odometerKm        Int?
+  costMinor         BigInt          @default(0)
+  currency          Currency
+  vendor            String?
+  nextDueAt         DateTime?
+  nextDueOdometerKm Int?
+  expenseId         String?         @unique
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vehicle        Vehicle         @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  expense        Expense?        @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  stockMovements StockMovement[]
+
+  @@index([companyId, vehicleId, performedAt])
+  @@index([companyId, nextDueAt])
+}
+
+model PayrollEntry {
+  id               String    @id @default(cuid())
+  companyId        String
+  driverId         String
+  periodStart      DateTime
+  periodEnd        DateTime
+  currency         Currency
+  basePayMinor     BigInt
+  tripCount        Int       @default(0)
+  perTripPayMinor  BigInt    @default(0) // rate per trip
+  deductionsMinor  BigInt    @default(0)
+  netPayMinor      BigInt // snapshot: base + tripCount * perTrip - deductions
+  paidAt           DateTime?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  driver  Driver  @relation(fields: [driverId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, driverId, periodStart, periodEnd])
+  @@index([companyId, periodStart])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Finance: billing в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model Invoice {
+  id                 String        @id @default(cuid())
+  companyId          String
+  number             String
+  clientId           String
+  status             InvoiceStatus @default(DRAFT)
+  currency           Currency
+  exchangeRateScaled BigInt        @default(1000000) // invoice currency -> base currency, scale 1_000_000, snapshot at issue
+  issueDate          DateTime
+  dueDate            DateTime?
+  subtotalMinor      BigInt
+  taxRateBps         Int           @default(0) // basis points, 1200 = 12%
+  taxMinor           BigInt        @default(0)
+  totalMinor         BigInt
+  notes              String?
+  sentAt             DateTime?
+  voidedAt           DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client    Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  items     InvoiceItem[]
+  payments  Payment[]
+  documents Document[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([companyId, clientId])
+  @@index([companyId, dueDate])
+}
+
+model InvoiceItem {
+  id             String  @id @default(cuid())
+  companyId      String
+  invoiceId      String
+  orderId        String?
+  description    String
+  quantity       Int     @default(1)
+  unitPriceMinor BigInt
+  totalMinor     BigInt
+  sortOrder      Int     @default(0)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  order   Order?  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, invoiceId])
+  @@index([companyId, orderId])
+}
+
+model Payment {
+  id                 String        @id @default(cuid())
+  companyId          String
+  invoiceId          String
+  amountMinor        BigInt // in the currency actually paid
+  currency           Currency
+  exchangeRateScaled BigInt        @default(1000000) // paid currency -> invoice currency, scale 1_000_000
+  appliedMinor       BigInt // amountMinor * exchangeRateScaled / 1_000_000, in invoice currency
+  method             PaymentMethod
+  paidAt             DateTime
+  reference          String?
+  notes              String?
+  recordedById       String?
+  voidedAt           DateTime?
+  createdAt          DateTime      @default(now())
+
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice    Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  recordedBy User?   @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, invoiceId])
+  @@index([companyId, paidAt])
+}
+
+model ExchangeRate {
+  id          String   @id @default(cuid())
+  companyId   String
+  currency    Currency // never equal to company.baseCurrency (service rule)
+  rateScaled  BigInt // base-currency units per 1 unit of currency, times 1_000_000
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  updatedBy User?   @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, currency])
+}
+
+model ExchangeRateHistory {
+  id             String   @id @default(cuid())
+  companyId      String
+  currency       Currency
+  oldRateScaled  BigInt?
+  newRateScaled  BigInt
+  reason         String?
+  changedById    String?
+  changedAt      DateTime @default(now())
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  changedBy User?   @relation(fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, currency, changedAt])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ GPS and tracking в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model GpsIntegration {
+  id           String    @id @default(cuid())
+  companyId    String
+  name         String
+  apiKeyHash   String    @unique // SHA-256 hex; the raw key is shown once and never stored
+  apiKeyPrefix String // first characters of the key, for display only
+  lastUsedAt   DateTime?
+  isActive     Boolean   @default(true)
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  company Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  points  GpsPoint[]
+
+  @@index([companyId, isActive])
+}
+
+model GpsPoint {
+  id            String         @id @default(cuid())
+  companyId     String
+  integrationId String?
+  vehicleId     String?
+  driverId      String?
+  deviceId      String
+  lat           Float
+  lng           Float
+  speed         Float? // km/h
+  heading       Float? // degrees 0-359
+  recordedAt    DateTime
+  receivedAt    DateTime       @default(now())
+  source        GpsPointSource
+
+  company     Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  integration GpsIntegration? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+  vehicle     Vehicle?        @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  driver      Driver?         @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, deviceId, recordedAt])
+  @@index([companyId, deviceId, recordedAt])
+  @@index([companyId, vehicleId, recordedAt])
+  @@index([companyId, driverId, recordedAt])
+}
+
+model TrackingLink {
+  id           String    @id @default(cuid())
+  companyId    String
+  orderId      String
+  token        String    @unique @default(uuid()) // random v4, public link
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  lastViewedAt DateTime?
+  viewCount    Int       @default(0)
+  createdById  String?
+  createdAt    DateTime  @default(now())
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, orderId])
+  @@index([expiresAt])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Pricing and routing в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model RateCard {
+  id                 String    @id @default(cuid())
+  companyId          String
+  name               String
+  clientId           String?
+  cargoCategoryId    String?
+  vehicleKindId      String?
+  originCountry      String    @default("UZ")
+  originCity         String?
+  destinationCountry String    @default("UZ")
+  destinationCity    String?
+  currency           Currency
+  basePriceMinor     BigInt    @default(0)
+  pricePerKmMinor    BigInt    @default(0)
+  pricePerKgMinor    BigInt    @default(0)
+  minPriceMinor      BigInt    @default(0)
+  validFrom          DateTime?
+  validTo            DateTime?
+  isActive           Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client        Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  cargoCategory CargoCategory? @relation(fields: [cargoCategoryId], references: [id], onDelete: SetNull)
+  vehicleKind   VehicleKind?   @relation(fields: [vehicleKindId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, originCity, destinationCity])
+  @@index([companyId, isActive])
+}
+
+model RoutePlan {
+  id              String   @id @default(cuid())
+  companyId       String
+  title           String
+  orderId         String?
+  vehicleId       String?
+  driverId        String?
+  plannedDate     DateTime
+  stops           Json // ordered list of stops, shape validated by zod in the routing module
+  distanceKm      Decimal? @db.Decimal(10, 2)
+  durationMinutes Int?
+  geometry        Json?
+  provider        String   @default("stub") // "stub" or "live", set by the routing provider that computed it
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order   Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  driver  Driver?  @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, plannedDate])
+  @@index([companyId, orderId])
+  @@index([companyId, vehicleId])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Inventory в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model InventoryItem {
+  id             String   @id @default(cuid())
+  companyId      String
+  sku            String
+  name           String
+  unit           String   @default("pcs")
+  quantityOnHand Int      @default(0) // maintained only through StockMovement inside one transaction
+  minQuantity    Int      @default(0)
+  unitCostMinor  BigInt   @default(0)
+  currency       Currency
+  location       String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  movements StockMovement[]
+
+  @@unique([companyId, sku])
+  @@index([companyId, isActive])
+}
+
+model StockMovement {
+  id                  String            @id @default(cuid())
+  companyId           String
+  itemId              String
+  type                StockMovementType
+  quantityDelta       Int // signed: IN positive, OUT negative, ADJUSTMENT either
+  unitCostMinor       BigInt?
+  currency            Currency?
+  vehicleId           String?
+  maintenanceRecordId String?
+  note                String?
+  occurredAt          DateTime
+  createdAt           DateTime          @default(now())
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  item              InventoryItem      @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  vehicle           Vehicle?           @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  maintenanceRecord MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, itemId, occurredAt])
+  @@index([companyId, vehicleId])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Plans and subscriptions в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model Plan {
+  id                 String   @id @default(cuid())
+  code               String   @unique
+  name               String
+  maxVehicles        Int
+  maxUsers           Int?
+  trialDays          Int      @default(14)
+  monthlyPriceMinor  BigInt   @default(0)
+  currency           Currency @default(UZS)
+  includesGps        Boolean  @default(false)
+  includesRouting    Boolean  @default(false)
+  includesAnalytics  Boolean  @default(false)
+  includesInventory  Boolean  @default(false)
+  includesApiAccess  Boolean  @default(false)
+  includesTelegram   Boolean  @default(false)
+  includesSms        Boolean  @default(false)
+  sortOrder          Int      @default(0)
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  subscriptions Subscription[]
+}
+
+model AddOn {
+  id                String    @id @default(cuid())
+  code              AddOnCode @unique
+  name              String
+  monthlyPriceMinor BigInt
+  currency          Currency  @default(UZS)
+  isActive          Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  subscriptionAddOns SubscriptionAddOn[]
+}
+
+model Subscription {
+  id                 String             @id @default(cuid())
+  companyId          String             @unique
+  planId             String
+  status             SubscriptionStatus @default(TRIAL) // TRIAL allows up to plan.maxVehicles
+  trialEndsAt        DateTime?
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  expiredAt          DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  company  Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  plan     Plan                @relation(fields: [planId], references: [id], onDelete: Restrict)
+  addOns   SubscriptionAddOn[]
+
+  @@index([planId])
+  @@index([status, currentPeriodEnd])
+}
+
+model SubscriptionAddOn {
+  id             String    @id @default(cuid())
+  companyId      String
+  subscriptionId String
+  addOnId        String
+  activatedAt    DateTime  @default(now())
+  expiresAt      DateTime?
+
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  addOn        AddOn        @relation(fields: [addOnId], references: [id], onDelete: Restrict)
+
+  @@unique([subscriptionId, addOnId])
+  @@index([companyId])
+  @@index([addOnId])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Onboarding and tours в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model OnboardingProgress {
+  id             String    @id @default(cuid())
+  companyId      String    @unique
+  completedSteps String[]
+  currentStep    String?
+  dismissedAt    DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model TourProgress {
+  id          String    @id @default(cuid())
+  companyId   String
+  userId      String
+  tourKey     String
+  lastStep    Int       @default(0)
+  completedAt DateTime?
+  dismissedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tourKey])
+  @@index([companyId])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Import в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model ImportJob {
+  id          String       @id @default(cuid())
+  companyId   String
+  kind        ImportKind
+  status      ImportStatus @default(PENDING)
+  fileKey     String
+  fileName    String
+  mapping     Json?
+  totalRows   Int          @default(0)
+  successRows Int          @default(0)
+  failedRows  Int          @default(0)
+  errors      Json? // per-row error list
+  createdById String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime     @default(now())
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, status])
+  @@index([companyId, createdAt])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Notifications в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model Notification {
+  id        String              @id @default(cuid())
+  companyId String
+  userId    String
+  channel   NotificationChannel @default(IN_APP)
+  type      String
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime?
+  sentAt    DateTime?
+  createdAt DateTime            @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, userId, createdAt])
+  @@index([userId, readAt])
+}
+
+model NotificationPreference {
+  id        String              @id @default(cuid())
+  companyId String
+  userId    String
+  channel   NotificationChannel
+  enabled   Boolean             @default(true)
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, channel])
+  @@index([companyId])
+}
+
+model TelegramLink {
+  id                 String    @id @default(cuid())
+  companyId          String
+  userId             String    @unique
+  chatId             String? // set when the user completes linking
+  linkTokenHash      String?   @unique // SHA-256 hex of the one-time link token
+  linkTokenExpiresAt DateTime?
+  linkedAt           DateTime?
+  isActive           Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, chatId])
+  @@index([companyId])
+}
+
+model SmsLog {
+  id                String    @id @default(cuid())
+  companyId         String
+  userId            String?
+  toPhone           String
+  templateKey       String // message text is never stored (OTP codes and similar stay out of the database)
+  status            SmsStatus @default(QUEUED)
+  provider          String // "stub" or "live"
+  providerMessageId String?
+  errorMessage      String?
+  sentAt            DateTime?
+  createdAt         DateTime  @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([companyId, status])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Audit в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  companyId  String? // null only for platform-level SUPERADMIN actions
+  actorId    String?
+  actorRole  Role?
+  action     String
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  actor   User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([companyId, entityType, entityId])
+  @@index([actorId])
+}
+
+===== FILE: src\lib\env.ts =====
+
+import { z } from "zod";
+
+const providerMode = z.enum(["stub", "live"]);
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, "must start with postgresql://"),
+    REDIS_URL: z.string().regex(/^rediss?:\/\//, "must start with redis:// or rediss://"),
+    APP_URL: z.url(),
+    SESSION_SECRET: z.string().min(32, "must be at least 32 characters"),
+    SOCKET_PORT: z.coerce.number().int().min(1).max(65535).default(4001),
+    SOCKET_CORS_ORIGIN: z.string().min(1).default("http://localhost:3000"),
+    SMS_PROVIDER: providerMode.default("stub"),
+    EMAIL_PROVIDER: providerMode.default("stub"),
+    TELEGRAM_PROVIDER: providerMode.default("stub"),
+    ROUTING_PROVIDER: providerMode.default("stub"),
+    STORAGE_PROVIDER: providerMode.default("stub"),
+    TELEGRAM_BOT_TOKEN: z.string().min(1).optional(),
+  })
+  .refine((value) => value.TELEGRAM_PROVIDER !== "live" || value.TELEGRAM_BOT_TOKEN !== undefined, {
+    message: "is required when TELEGRAM_PROVIDER=live",
+    path: ["TELEGRAM_BOT_TOKEN"],
+  });
+
+export type Env = z.infer<typeof envSchema>;
+export type EnvSource = Readonly<Record<string, string | undefined>>;
+
+// Empty strings (for example "TELEGRAM_BOT_TOKEN=" copied from .env.example) count as unset.
+export function parseEnv(source: EnvSource): Env {
+  const cleaned: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value !== undefined && value.trim() !== "") {
+      cleaned[key] = value;
+    }
+  }
+
+  const result = envSchema.safeParse(cleaned);
+  if (!result.success) {
+    const lines = result.error.issues.map((issue) => {
+      const name = issue.path.map(String).join(".");
+      return `- ${name === "" ? "(root)" : name}: ${issue.message}`;
+    });
+    throw new Error(`Invalid environment variables:\n${lines.join("\n")}`);
+  }
+  return result.data;
+}
+
+let cached: Env | undefined;
+
+export function getEnv(): Env {
+  if (cached === undefined) {
+    cached = parseEnv(process.env);
+  }
+  return cached;
+}
+
+export function resetEnvCacheForTests(): void {
+  cached = undefined;
+}
+
+===== FILE: src\lib\prisma.ts =====
+
+import { PrismaClient } from "@prisma/client";
+
+const globalForPrisma = globalThis as unknown as { prisma: PrismaClient | undefined };
+
+export const prisma: PrismaClient =
+  globalForPrisma.prisma ??
+  new PrismaClient({
+    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+  });
+
+if (process.env.NODE_ENV !== "production") {
+  globalForPrisma.prisma = prisma;
+}
+
+===== FILE: src\lib\redis.ts =====
+
+import { Redis } from "ioredis";
+import { getEnv } from "./env";
+
+const globalForRedis = globalThis as unknown as { redis: Redis | undefined };
+
+/** Lazy singleton: nothing connects until the first command. */
+export function getRedis(): Redis {
+  if (!globalForRedis.redis) {
+    globalForRedis.redis = new Redis(getEnv().REDIS_URL, {
+      maxRetriesPerRequest: null,
+      lazyConnect: true,
+    });
+  }
+  return globalForRedis.redis;
+}
+
+===== FILE: src\server\ports.ts =====
+
+import type { PermissionAction, PermissionArea, Role, UserStatus } from "@prisma/client";
+import type { AppLocale } from "@/lib/i18n/locales";
+import type { SessionStore } from "@/server/auth/session";
+import type { SmsProvider } from "@/server/auth/sms-provider";
+import type { EmailProvider } from "@/server/email/provider";
+import type { KeyValueStore } from "@/server/kv";
+import type { PermissionEngine } from "@/server/permissions/engine";
+
+export type AuditJson = string | number | boolean | AuditJson[] | { [key: string]: AuditJson };
+
+export interface AuditEntry {
+  companyId: string | null;
+  actorId: string | null;
+  actorRole: Role | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  before?: AuditJson;
+  after?: AuditJson;
+  ip: string | null;
+  userAgent: string | null;
+}
+
+export interface UserRecord {
+  id: string;
+  companyId: string | null;
+  role: Role;
+  status: UserStatus;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  locale: AppLocale;
+  inviteExpiresAt: Date | null;
+}
+
+export interface NewInvite {
+  companyId: string;
+  role: Role;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  via: "PHONE" | "EMAIL";
+  tokenHash: string | null;
+  expiresAt: Date;
+  invitedById: string;
+}
+
+export interface RefreshInvite {
+  role: Role;
+  fullName: string;
+  tokenHash: string | null;
+  expiresAt: Date;
+  invitedById: string;
+}
+
+export interface UserRepo {
+  findById(id: string): Promise<UserRecord | null>;
+  findByPhone(phone: string): Promise<UserRecord | null>;
+  findByEmail(email: string): Promise<UserRecord | null>;
+  findByInviteTokenHash(tokenHash: string): Promise<UserRecord | null>;
+  listByCompany(companyId: string): Promise<UserRecord[]>;
+  createInvite(input: NewInvite): Promise<UserRecord>;
+  /** Scoped: only a PENDING user of this company can be refreshed. */
+  refreshInvite(companyId: string, userId: string, input: RefreshInvite): Promise<UserRecord>;
+  /** Activates a pending user, optionally binding a verified phone, and stamps the login time. */
+  completeLogin(userId: string, options: { phone?: string; now: Date }): Promise<UserRecord>;
+  setLocale(userId: string, locale: AppLocale): Promise<void>;
+}
+
+export interface CreateCompanyInput {
+  companyName: string;
+  fullName: string;
+  phone: string;
+  locale: AppLocale;
+  now: Date;
+}
+
+export interface CreatedCompany {
+  company: { id: string; name: string };
+  user: UserRecord;
+}
+
+export interface CompanyRepo {
+  /** Creates the company, its OWNER and all trial defaults in one transaction. */
+  createWithOwner(input: CreateCompanyInput): Promise<CreatedCompany>;
+  findById(companyId: string): Promise<{ id: string; name: string; baseCurrency: string } | null>;
+}
+
+export interface PermissionCell {
+  role: Role;
+  area: PermissionArea;
+  action: PermissionAction;
+  allowed: boolean;
+}
+
+export interface PermissionRepo {
+  listByCompany(companyId: string): Promise<PermissionCell[]>;
+  /** Applies the changes and writes the audit entry in the same transaction. */
+  applyChanges(companyId: string, changes: readonly PermissionCell[], audit: AuditEntry): Promise<void>;
+}
+
+export interface AuditRepo {
+  write(entry: AuditEntry): Promise<void>;
+}
+
+export interface AppDeps {
+  readonly kv: KeyValueStore;
+  readonly users: UserRepo;
+  readonly companies: CompanyRepo;
+  readonly permissions: PermissionRepo;
+  readonly audit: AuditRepo;
+  readonly sessions: SessionStore;
+  readonly engine: PermissionEngine;
+  readonly sms: SmsProvider;
+  readonly email: EmailProvider;
+  readonly secret: string;
+  readonly appUrl: string;
+  readonly isProduction: boolean;
+  readonly now: () => Date;
+}
+
+===== FILE: src\server\auth\guards.ts =====
+
+import type { PermissionAction, PermissionArea, Role } from "@prisma/client";
+import { ApiError } from "@/server/http";
+import type { PermissionEngine } from "@/server/permissions/engine";
+import type { UserRecord, UserRepo } from "@/server/ports";
+import { readSessionToken, type SessionStore } from "./session";
+
+export interface GuardDeps {
+  readonly sessions: SessionStore;
+  readonly users: UserRepo;
+  readonly engine: PermissionEngine;
+}
+
+export interface CompanyContext {
+  readonly user: UserRecord;
+  readonly companyId: string;
+}
+
+export interface AuthContext {
+  readonly userId: string;
+  readonly role: Role;
+  readonly companyId: string;
+}
+
+/** 401 without a valid session; the user row is reloaded every time, so a blocked user loses access at once. */
+export async function requireUser(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<UserRecord> {
+  const token = readSessionToken(request);
+  if (token === null) throw new ApiError(401, "UNAUTHENTICATED");
+  const session = await deps.sessions.read(token);
+  if (session === null) throw new ApiError(401, "UNAUTHENTICATED");
+  const user = await deps.users.findById(session.userId);
+  if (user === null || user.status === "PENDING") throw new ApiError(401, "UNAUTHENTICATED");
+  if (user.status === "BLOCKED") {
+    await deps.sessions.destroy(token);
+    throw new ApiError(403, "USER_BLOCKED");
+  }
+  return user;
+}
+
+/** The company always comes from the user row behind the session, never from the request. */
+export async function requireCompany(
+  request: Request,
+  deps: Pick<GuardDeps, "sessions" | "users">,
+): Promise<CompanyContext> {
+  const user = await requireUser(request, deps);
+  if (user.companyId === null) throw new ApiError(403, "NO_COMPANY");
+  return { user, companyId: user.companyId };
+}
+
+/** Usage: `const ctx = await requirePermission("USERS", "EDIT")(request, deps);` */
+export function requirePermission(
+  area: PermissionArea,
+  action: PermissionAction,
+): (request: Request, deps: GuardDeps) => Promise<AuthContext> {
+  return async (request, deps) => {
+    const { user, companyId } = await requireCompany(request, deps);
+    if (!(await deps.engine.can(companyId, user.role, area, action))) throw new ApiError(403, "FORBIDDEN");
+    return { userId: user.id, role: user.role, companyId };
+  };
+}
+
+/** Only the company OWNER, regardless of the matrix (used for editing the matrix itself). */
+export async function requireOwner(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<AuthContext> {
+  const { user, companyId } = await requireCompany(request, deps);
+  if (user.role !== "OWNER") throw new ApiError(403, "FORBIDDEN");
+  return { userId: user.id, role: user.role, companyId };
+}
+
+===== FILE: src\server\auth\session.ts =====
+
+import { createHash, randomBytes } from "node:crypto";
+import { z } from "zod";
+import { SESSION_COOKIE, SIGNUP_COOKIE } from "@/lib/auth-paths";
+import type { KeyValueStore } from "@/server/kv";
+
+export { SESSION_COOKIE, SIGNUP_COOKIE };
+
+export const SESSION_TTL_SECONDS = 14 * 24 * 60 * 60;
+export const SIGNUP_TICKET_TTL_SECONDS = 15 * 60;
+
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+export function newToken(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+export function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Cookies в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+export interface CookieOptions {
+  maxAgeSeconds: number;
+  secure: boolean;
+  httpOnly?: boolean;
+}
+
+export function buildCookie(name: string, value: string, options: CookieOptions): string {
+  const parts = [`${name}=${value}`, "Path=/", `Max-Age=${options.maxAgeSeconds}`, "SameSite=Lax"];
+  if (options.httpOnly !== false) parts.push("HttpOnly");
+  if (options.secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+export function buildClearedCookie(name: string, secure: boolean): string {
+  return buildCookie(name, "", { maxAgeSeconds: 0, secure });
+}
+
+export function readCookie(request: Request, name: string): string | null {
+  const header = request.headers.get("cookie");
+  if (header === null) return null;
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index === -1) continue;
+    if (part.slice(0, index).trim() === name) return part.slice(index + 1).trim();
+  }
+  return null;
+}
+
+export function readSessionToken(request: Request): string | null {
+  return readCookie(request, SESSION_COOKIE);
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Sessions (Redis-backed, opaque token, only its hash is stored) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+export interface SessionStore {
+  create(userId: string): Promise<{ token: string; expiresAt: Date }>;
+  read(token: string): Promise<{ userId: string } | null>;
+  destroy(token: string): Promise<void>;
+}
+
+export interface SessionStoreOptions {
+  kv: KeyValueStore;
+  ttlSeconds?: number;
+  now?: () => Date;
+}
+
+const storedSession = z.object({ userId: z.string().min(1) });
+
+export function createSessionStore(options: SessionStoreOptions): SessionStore {
+  const { kv } = options;
+  const ttlSeconds = options.ttlSeconds ?? SESSION_TTL_SECONDS;
+  const now = options.now ?? ((): Date => new Date());
+  const key = (token: string): string => `session:${hashToken(token)}`;
+
+  return {
+    async create(userId) {
+      const token = newToken();
+      await kv.set(key(token), JSON.stringify({ userId, createdAt: now().toISOString() }), ttlSeconds);
+      return { token, expiresAt: new Date(now().getTime() + ttlSeconds * 1000) };
+    },
+    async read(token) {
+      if (!TOKEN_PATTERN.test(token)) return null;
+      const raw = await kv.get(key(token));
+      if (raw === null) return null;
+      try {
+        const parsed = storedSession.safeParse(JSON.parse(raw));
+        return parsed.success ? { userId: parsed.data.userId } : null;
+      } catch {
+        return null;
+      }
+    },
+    async destroy(token) {
+      if (TOKEN_PATTERN.test(token)) await kv.del(key(token));
+    },
+  };
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Signup tickets: proof of a verified phone, single use в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+export async function createSignupTicket(kv: KeyValueStore, phone: string): Promise<string> {
+  const token = newToken();
+  await kv.set(`signup:${hashToken(token)}`, phone, SIGNUP_TICKET_TTL_SECONDS);
+  return token;
+}
+
+export async function consumeSignupTicket(kv: KeyValueStore, token: string): Promise<string | null> {
+  if (!TOKEN_PATTERN.test(token)) return null;
+  const key = `signup:${hashToken(token)}`;
+  const phone = await kv.get(key);
+  if (phone === null) return null;
+  await kv.del(key);
+  return phone;
+}
+
+===== FILE: src\server\permissions\engine.ts =====
+
+import type { PermissionAction, PermissionArea, Role } from "@prisma/client";
+import { z } from "zod";
+import type { KeyValueStore } from "@/server/kv";
+import type { PermissionCell, PermissionRepo } from "@/server/ports";
+import { PERMISSION_ACTIONS, PERMISSION_AREAS, TENANT_ROLES } from "./defaults";
+
+export type AreaGrants = Partial<Record<PermissionArea, PermissionAction[]>>;
+type GrantMap = Partial<Record<Role, AreaGrants>>;
+
+export interface MatrixRow extends PermissionCell {
+  readOnly: boolean;
+}
+
+export interface PermissionEngine {
+  /** OWNER is always allowed, whatever the stored rows say. */
+  can(companyId: string, role: Role, area: PermissionArea, action: PermissionAction): Promise<boolean>;
+  grantsFor(companyId: string, role: Role): Promise<AreaGrants>;
+  /** Complete, uncached matrix for the settings screen (OWNER rows are synthetic and read-only). */
+  loadMatrix(companyId: string): Promise<MatrixRow[]>;
+  /** Call after every matrix change. */
+  invalidate(companyId: string): Promise<void>;
+}
+
+export const PERMISSION_CACHE_TTL_SECONDS = 300;
+const GENERATION_TTL_SECONDS = 24 * 60 * 60;
+
+const cacheShape = z.record(z.string(), z.record(z.string(), z.array(z.string())));
+
+function fullGrants(): AreaGrants {
+  const grants: AreaGrants = {};
+  for (const area of PERMISSION_AREAS) grants[area] = [...PERMISSION_ACTIONS];
+  return grants;
+}
+
+function toGrantMap(cells: readonly PermissionCell[]): GrantMap {
+  const map: GrantMap = {};
+  for (const cell of cells) {
+    if (!cell.allowed || cell.role === "OWNER") continue;
+    const areas = (map[cell.role] ??= {});
+    const actions = (areas[cell.area] ??= []);
+    if (!actions.includes(cell.action)) actions.push(cell.action);
+  }
+  return map;
+}
+
+function parseGrantMap(raw: string): GrantMap | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const parsed = cacheShape.safeParse(json);
+  if (!parsed.success) return null;
+  const map: GrantMap = {};
+  for (const role of TENANT_ROLES) {
+    const areas = parsed.data[role];
+    if (areas === undefined) continue;
+    const grants: AreaGrants = {};
+    for (const area of PERMISSION_AREAS) {
+      const actions = areas[area];
+      if (actions === undefined) continue;
+      grants[area] = PERMISSION_ACTIONS.filter((action) => actions.includes(action));
+    }
+    map[role] = grants;
+  }
+  return map;
+}
+
+export interface PermissionEngineOptions {
+  kv: KeyValueStore;
+  repo: PermissionRepo;
+  cacheTtlSeconds?: number;
+}
+
+/**
+ * Grants are cached in Redis under a per-company generation number. `invalidate` bumps the
+ * generation, so a reader that loaded rows before a change can only write into the old
+ * generation, which nobody reads again. That closes the stale-write race of a plain delete.
+ */
+export function createPermissionEngine(options: PermissionEngineOptions): PermissionEngine {
+  const { kv, repo } = options;
+  const ttl = options.cacheTtlSeconds ?? PERMISSION_CACHE_TTL_SECONDS;
+  const generationKey = (companyId: string): string => `perm:gen:${companyId}`;
+
+  async function loadGrantMap(companyId: string): Promise<GrantMap> {
+    const generation = (await kv.get(generationKey(companyId))) ?? "0";
+    const cacheKey = `perm:grants:${companyId}:${generation}`;
+    const cached = await kv.get(cacheKey);
+    if (cached !== null) {
+      const parsed = parseGrantMap(cached);
+      if (parsed !== null) return parsed;
+    }
+    const map = toGrantMap(await repo.listByCompany(companyId));
+    await kv.set(cacheKey, JSON.stringify(map), ttl);
+    return map;
+  }
+
+  return {
+    async can(companyId, role, area, action) {
+      if (role === "OWNER") return true;
+      const map = await loadGrantMap(companyId);
+      return map[role]?.[area]?.includes(action) ?? false;
+    },
+    async grantsFor(companyId, role) {
+      if (role === "OWNER") return fullGrants();
+      const map = await loadGrantMap(companyId);
+      return map[role] ?? {};
+    },
+    async loadMatrix(companyId) {
+      const cells = await repo.listByCompany(companyId);
+      const lookup = new Map(cells.map((cell) => [`${cell.role}|${cell.area}|${cell.action}`, cell.allowed] as const));
+      const rows: MatrixRow[] = [];
+      for (const role of TENANT_ROLES) {
+        for (const area of PERMISSION_AREAS) {
+          for (const action of PERMISSION_ACTIONS) {
+            const stored = lookup.get(`${role}|${area}|${action}`) ?? false;
+            rows.push({ role, area, action, allowed: role === "OWNER" ? true : stored, readOnly: role === "OWNER" });
+          }
+        }
+      }
+      return rows;
+    },
+    async invalidate(companyId) {
+      await kv.incr(generationKey(companyId), GENERATION_TTL_SECONDS);
+    },
+  };
+}
+
+===== FILE: src\server\plans\limits.ts =====
+
+import type { PlanRepo } from "@/server/domain/ports";
+import { ApiError } from "@/server/http";
+
+export type LimitedResource = "vehicles" | "users";
+export type EffectiveStatus = "TRIAL" | "ACTIVE" | "EXPIRED";
+
+export interface PlanUsage {
+  plan: { code: string; name: string; maxVehicles: number; maxUsers: number | null };
+  status: EffectiveStatus;
+  trialEndsAt: Date | null;
+  vehicles: { used: number; max: number };
+  users: { used: number; max: number | null };
+}
+
+/** "0/5", or just the number when the plan has no limit. */
+export function usageLabel(used: number, max: number | null): string {
+  return max === null ? `${used}` : `${used}/${max}`;
+}
+
+export function limitReachedError(resource: LimitedResource, used: number, max: number, planCode: string): ApiError {
+  return new ApiError(403, "PLAN_LIMIT_REACHED", { resource, used, max, planCode, upgrade: true });
+}
+
+/** A trial whose end date has passed counts as expired even if nobody flipped the status yet. */
+export async function getPlanUsage(plans: PlanRepo, companyId: string, now: Date): Promise<PlanUsage> {
+  const subscription = await plans.subscription(companyId);
+  if (subscription === null) throw new ApiError(403, "NO_SUBSCRIPTION", { upgrade: true });
+  const [vehicles, users] = await Promise.all([plans.countActiveVehicles(companyId), plans.countSeatUsers(companyId)]);
+  const expired =
+    subscription.status === "EXPIRED" ||
+    (subscription.status === "TRIAL" && subscription.trialEndsAt !== null && subscription.trialEndsAt <= now);
+  return {
+    plan: subscription.plan,
+    status: expired ? "EXPIRED" : subscription.status,
+    trialEndsAt: subscription.trialEndsAt,
+    vehicles: { used: vehicles, max: subscription.plan.maxVehicles },
+    users: { used: users, max: subscription.plan.maxUsers },
+  };
+}
+
+export function assertWithinLimit(usage: PlanUsage, resource: LimitedResource): void {
+  if (usage.status === "EXPIRED") {
+    throw new ApiError(403, "SUBSCRIPTION_EXPIRED", { upgrade: true, planCode: usage.plan.code });
+  }
+  const { used, max } = usage[resource];
+  if (max !== null && used >= max) throw limitReachedError(resource, used, max, usage.plan.code);
+}
+
+/** Call before creating a vehicle or a user. Returns the usage so callers can reuse the limit. */
+export async function checkCanCreate(
+  plans: PlanRepo,
+  companyId: string,
+  resource: LimitedResource,
+  now: Date,
+): Promise<PlanUsage> {
+  const usage = await getPlanUsage(plans, companyId, now);
+  assertWithinLimit(usage, resource);
+  return usage;
+}
+
+===== FILE: src\server\vehicles\service.ts =====
+
+import { loadExpirySummaries, NO_EXPIRY, type ExpirySummary } from "@/server/documents/expiry";
+import { assertDeleted, notFound } from "@/server/domain/http";
+import type { DomainDeps, Page, VehicleInput, VehicleListQuery, VehicleRecord } from "@/server/domain/ports";
+import { ApiError } from "@/server/http";
+import { checkCanCreate, limitReachedError } from "@/server/plans/limits";
+import type { CreateVehicleBody, UpdateVehicleBody } from "./schema";
+
+export interface VehicleView {
+  vehicle: VehicleRecord;
+  expiry: ExpirySummary;
+}
+
+async function withExpiry(deps: DomainDeps, companyId: string, vehicles: VehicleRecord[]): Promise<VehicleView[]> {
+  const summaries = await loadExpirySummaries(deps, companyId, "vehicle", vehicles.map((vehicle) => vehicle.id));
+  return vehicles.map((vehicle) => ({ vehicle, expiry: summaries.get(vehicle.id) ?? NO_EXPIRY }));
+}
+
+async function viewOf(deps: DomainDeps, companyId: string, vehicle: VehicleRecord): Promise<VehicleView> {
+  const [view] = await withExpiry(deps, companyId, [vehicle]);
+  if (view === undefined) throw new Error("expiry lookup returned nothing");
+  return view;
+}
+
+/** The kind must exist in this company (404 otherwise, same as a missing one) and still be active. */
+async function assertUsableKind(deps: DomainDeps, companyId: string, kindId: string): Promise<void> {
+  const kind = await deps.vehicleKinds.findById(companyId, kindId);
+  if (kind === null) throw new ApiError(404, "KIND_NOT_FOUND");
+  if (!kind.isActive) throw new ApiError(400, "KIND_INACTIVE");
+}
+
+export function toVehicleInput(body: CreateVehicleBody): VehicleInput {
+  return {
+    kindId: body.kindId,
+    plate: body.plate,
+    make: body.make ?? null,
+    model: body.model ?? null,
+    year: body.year ?? null,
+    vin: body.vin ?? null,
+    capacityKg: body.capacityKg,
+    capacityVolumeM3: body.capacityVolumeM3 ?? null,
+    odometerKm: body.odometerKm ?? 0,
+    gpsDeviceId: body.gpsDeviceId ?? null,
+    isActive: body.isActive ?? true,
+    notes: body.notes ?? null,
+  };
+}
+
+export async function listVehicles(
+  deps: DomainDeps,
+  companyId: string,
+  query: VehicleListQuery,
+): Promise<Page<VehicleView>> {
+  const page = await deps.vehicles.list(companyId, query);
+  return { items: await withExpiry(deps, companyId, page.items), total: page.total };
+}
+
+export async function getVehicle(deps: DomainDeps, companyId: string, id: string): Promise<VehicleView> {
+  const vehicle = await deps.vehicles.findById(companyId, id);
+  if (vehicle === null) throw notFound();
+  return viewOf(deps, companyId, vehicle);
+}
+
+export async function createVehicle(deps: DomainDeps, companyId: string, body: CreateVehicleBody): Promise<VehicleView> {
+  const usage = await checkCanCreate(deps.plans, companyId, "vehicles", deps.now());
+  await assertUsableKind(deps, companyId, body.kindId);
+  const result = await deps.vehicles.createWithinLimit(companyId, toVehicleInput(body), usage.vehicles.max);
+  if (!result.ok) throw limitReachedError("vehicles", result.used, usage.vehicles.max, usage.plan.code);
+  return viewOf(deps, companyId, result.vehicle);
+}
+
+export async function updateVehicle(
+  deps: DomainDeps,
+  companyId: string,
+  id: string,
+  patch: UpdateVehicleBody,
+): Promise<VehicleView> {
+  const existing = await deps.vehicles.findById(companyId, id);
+  if (existing === null) throw notFound();
+  if (patch.kindId !== undefined && patch.kindId !== existing.kindId) {
+    await assertUsableKind(deps, companyId, patch.kindId);
+  }
+  // Bringing an archived vehicle back uses a seat again. (Plain pre-check: archive/restore races are not guarded.)
+  if (patch.isActive === true && !existing.isActive) {
+    await checkCanCreate(deps.plans, companyId, "vehicles", deps.now());
+  }
+  const updated = await deps.vehicles.update(companyId, id, patch);
+  if (updated === null) throw notFound();
+  return viewOf(deps, companyId, updated);
+}
+
+export async function deleteVehicle(deps: DomainDeps, companyId: string, id: string): Promise<void> {
+  assertDeleted(await deps.vehicles.delete(companyId, id));
+}
+
+===== FILE: src\server\vehicles\handlers.ts =====
+
+import { requirePermission } from "@/server/auth/guards";
+import { parseId, parseListQuery, parseOptionalId } from "@/server/domain/http";
+import type { DomainDeps } from "@/server/domain/ports";
+import { assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
+import { createVehicleSchema, updateVehicleSchema } from "./schema";
+import { createVehicle, deleteVehicle, getVehicle, listVehicles, updateVehicle, type VehicleView } from "./service";
+
+export function expiryJson(expiry: VehicleView["expiry"]) {
+  return {
+    status: expiry.status,
+    daysLeft: expiry.daysLeft,
+    nextExpiresAt: expiry.nextExpiresAt === null ? null : expiry.nextExpiresAt.toISOString().slice(0, 10),
+  };
+}
+
+function vehicleJson({ vehicle, expiry }: VehicleView) {
+  return {
+    id: vehicle.id,
+    plate: vehicle.plate,
+    kindId: vehicle.kindId,
+    kind: vehicle.kind,
+    make: vehicle.make,
+    model: vehicle.model,
+    year: vehicle.year,
+    vin: vehicle.vin,
+    capacityKg: vehicle.capacityKg,
+    capacityVolumeM3: vehicle.capacityVolumeM3,
+    odometerKm: vehicle.odometerKm,
+    gpsDeviceId: vehicle.gpsDeviceId,
+    isActive: vehicle.isActive,
+    notes: vehicle.notes,
+    expiry: expiryJson(expiry),
+  };
+}
+
+export function handleListVehicles(request: Request, deps: DomainDeps): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requirePermission("VEHICLES", "VIEW")(request, deps);
+    const query = { ...parseListQuery(request), kindId: parseOptionalId(request, "kindId") };
+    const page = await listVehicles(deps, ctx.companyId, query);
+    return jsonResponse({ items: page.items.map(vehicleJson), total: page.total });
+  });
+}
+
+export function handleGetVehicle(request: Request, deps: DomainDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requirePermission("VEHICLES", "VIEW")(request, deps);
+    return jsonResponse({ vehicle: vehicleJson(await getVehicle(deps, ctx.companyId, parseId(id))) });
+  });
+}
+
+export function handleCreateVehicle(request: Request, deps: DomainDeps): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requirePermission("VEHICLES", "EDIT")(request, deps);
+    const body = await readJson(request, createVehicleSchema);
+    return jsonResponse({ vehicle: vehicleJson(await createVehicle(deps, ctx.companyId, body)) }, 201);
+  });
+}
+
+export function handleUpdateVehicle(request: Request, deps: DomainDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requirePermission("VEHICLES", "EDIT")(request, deps);
+    const recordId = parseId(id);
+    const patch = await readJson(request, updateVehicleSchema);
+    return jsonResponse({ vehicle: vehicleJson(await updateVehicle(deps, ctx.companyId, recordId, patch)) });
+  });
+}
+
+export function handleDeleteVehicle(request: Request, deps: DomainDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requirePermission("VEHICLES", "DELETE")(request, deps);
+    await deleteVehicle(deps, ctx.companyId, parseId(id));
+    return jsonResponse({ ok: true });
+  });
+}
+
+===== FILE: src\server\orders\ports.ts =====
+
+import type { Currency, ImportStatus, OrderEventType, OrderStatus, OrderType, Role } from "@prisma/client";
+import type { ComplianceDeps } from "@/server/compliance/ports";
+import type { Page } from "@/server/domain/ports";
+import type { AuditEntry } from "@/server/ports";
+
+export interface TimeWindow {
+  start: Date;
+  end: Date;
+}
+
+export interface OrderFields {
+  type: OrderType;
+  clientId: string;
+  cargoCategoryId: string;
+  cargoDescription: string;
+  weightKg: number;
+  volumeM3: number | null;
+  priceMinor: bigint;
+  currency: Currency;
+  originCountry: string;
+  originCity: string;
+  originAddress: string | null;
+  destinationCountry: string;
+  destinationCity: string;
+  destinationAddress: string | null;
+  plannedPickupAt: Date;
+  plannedDeliveryAt: Date;
+  borderCrossing: string | null;
+  customsNotes: string | null;
+  cmrNumber: string | null;
+  notes: string | null;
+}
+
+export interface OrderRecord extends OrderFields {
+  id: string;
+  companyId: string;
+  number: string;
+  status: OrderStatus;
+  clientName: string;
+  vehicleId: string | null;
+  vehiclePlate: string | null;
+  driverId: string | null;
+  driverName: string | null;
+  categoryCode: string;
+  categoryName: string;
+  categoryNameRu: string | null;
+  categoryNameEn: string | null;
+  actualPickupAt: Date | null;
+  actualDeliveryAt: Date | null;
+  cancelledAt: Date | null;
+  cancelReason: string | null;
+  createdAt: Date;
+}
+
+export interface OrdersActor {
+  companyId: string;
+  userId: string;
+  role: Role;
+  /** The Driver profile linked to the user; only set for the DRIVER role. */
+  driverId: string | null;
+}
+
+export interface OrderListQuery {
+  q: string | null;
+  type: OrderType | null;
+  status: OrderStatus | null;
+  clientId: string | null;
+  vehicleId: string | null;
+  driverId: string | null;
+  from: Date | null;
+  to: Date | null;
+  overdue: boolean;
+  now: Date;
+  limit: number;
+  offset: number;
+}
+
+export interface OrderEventRecord {
+  id: string;
+  type: OrderEventType;
+  fromStatus: OrderStatus | null;
+  toStatus: OrderStatus | null;
+  note: string | null;
+  actorName: string | null;
+  createdAt: Date;
+}
+
+export interface TripRecord {
+  id: string;
+  number: string;
+  status: OrderStatus;
+  vehicleId: string | null;
+  driverId: string | null;
+  plannedPickupAt: Date;
+  plannedDeliveryAt: Date;
+  originCity: string;
+  destinationCity: string;
+}
+
+export interface TripFilter {
+  window: TimeWindow;
+  excludeOrderId: string | null;
+  vehicleId: string | null;
+  driverId: string | null;
+  now: Date;
+}
+
+export interface Conflict {
+  orderId: string;
+  number: string;
+  resource: "vehicle" | "driver";
+  start: Date;
+  end: Date;
+}
+
+export interface StatusChange {
+  from: OrderStatus;
+  to: OrderStatus;
+  actorId: string;
+  note: string | null;
+  reason: string | null;
+  at: Date;
+}
+export type TransitionResult = { ok: true; order: OrderRecord } | { ok: false; reason: "NOT_FOUND" } | { ok: false; reason: "STALE" };
+
+export interface AssignRequest {
+  vehicleId: string;
+  driverId: string;
+  window: TimeWindow;
+  actorId: string;
+  now: Date;
+  note: string;
+}
+export type AssignResult =
+  | { ok: true; order: OrderRecord }
+  | { ok: false; reason: "NOT_FOUND" }
+  | { ok: false; reason: "NOT_ASSIGNABLE" }
+  | { ok: false; reason: "CONFLICT"; conflicts: Conflict[] };
+
+export type UpdateResult = { ok: true; order: OrderRecord } | { ok: false; reason: "NOT_FOUND" } | { ok: false; reason: "LOCKED" };
+
+// Every method takes companyId first and only ever touches that company's rows.
+export interface OrderRepo {
+  list(companyId: string, query: OrderListQuery): Promise<Page<OrderRecord>>;
+  find(companyId: string, id: string): Promise<OrderRecord | null>;
+  events(companyId: string, orderId: string): Promise<OrderEventRecord[]>;
+  /** Reserves the number and inserts the order and its CREATED event in one transaction. */
+  create(companyId: string, input: OrderFields, actorId: string, now: Date): Promise<OrderRecord>;
+  update(companyId: string, id: string, patch: Partial<OrderFields>, allowedStatuses: readonly OrderStatus[]): Promise<UpdateResult>;
+  /** Compare-and-set on the current status; writes the OrderEvent in the same transaction. */
+  transition(companyId: string, id: string, change: StatusChange): Promise<TransitionResult>;
+  /** Locks the vehicle and driver, re-checks overlaps, then assigns and writes the events, all in one transaction. */
+  assign(companyId: string, id: string, request: AssignRequest): Promise<AssignResult>;
+  activeTrips(companyId: string, filter: TripFilter): Promise<TripRecord[]>;
+  scheduleTrips(companyId: string, from: Date, to: Date): Promise<TripRecord[]>;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђ Excel import в”Ђв”Ђв”Ђв”Ђв”Ђ
+export type RowError = { row: number; field: string; code: string };
+/** The JSON-safe input of createOrderSchema (ids, ISO dates, price as a digit string). */
+export type ImportRowData = Record<string, string | number | null>;
+export type StoredImportRow = { row: number; data: ImportRowData };
+
+export interface ImportLookups {
+  clients: Array<{ id: string; name: string; tin: string | null; isActive: boolean }>;
+  categories: Array<{ id: string; code: string; name: string; nameRu: string | null; nameEn: string | null; isActive: boolean }>;
+}
+
+export interface ImportJobRecord {
+  id: string;
+  companyId: string;
+  status: ImportStatus;
+  fileName: string;
+  totalRows: number;
+  successRows: number;
+  failedRows: number;
+  errors: RowError[];
+  rows: StoredImportRow[];
+  createdAt: Date;
+}
+
+export interface ImportRepo {
+  lookups(companyId: string): Promise<ImportLookups>;
+  createJob(
+    companyId: string,
+    input: { fileName: string; totalRows: number; failedRows: number; errors: RowError[]; rows: StoredImportRow[]; actorId: string },
+  ): Promise<ImportJobRecord>;
+  findJob(companyId: string, id: string): Promise<ImportJobRecord | null>;
+  /** PENDING -> RUNNING, atomically; false when someone else already claimed it. */
+  claimJob(companyId: string, id: string): Promise<boolean>;
+  failJob(companyId: string, id: string, errors: RowError[]): Promise<void>;
+  /** Re-checks clients and categories, reserves the numbers, inserts every order with its CREATED event and completes the job, in one transaction. */
+  commitJob(companyId: string, id: string, rows: readonly OrderFields[], actorId: string, audit: AuditEntry): Promise<{ created: number }>;
+}
+
+export interface OrdersDeps extends ComplianceDeps {
+  readonly orders: OrderRepo;
+  readonly imports: ImportRepo;
+}
+
+===== FILE: src\server\orders\status.ts =====
+
+import type { OrderStatus } from "@prisma/client";
+import { ApiError } from "@/server/http";
+
+export const STATUS_FLOW: readonly OrderStatus[] = ["NEW", "ASSIGNED", "LOADING", "IN_TRANSIT", "DELIVERED", "INVOICED", "PAID"];
+export const ACTIVE_STATUSES: readonly OrderStatus[] = ["NEW", "ASSIGNED", "LOADING", "IN_TRANSIT"];
+
+/** The only statuses a driver may set, and only on their own orders. */
+export const DRIVER_TARGETS: readonly OrderStatus[] = ["LOADING", "IN_TRANSIT", "DELIVERED"];
+/** Set by the invoice and payment modules, never by hand. */
+export const FINANCE_TARGETS: readonly OrderStatus[] = ["INVOICED", "PAID"];
+
+// One step forward only. CANCELLED is possible from every state before DELIVERED.
+const NEXT: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
+  NEW: ["ASSIGNED", "CANCELLED"],
+  ASSIGNED: ["LOADING", "CANCELLED"],
+  LOADING: ["IN_TRANSIT", "CANCELLED"],
+  IN_TRANSIT: ["DELIVERED", "CANCELLED"],
+  DELIVERED: ["INVOICED"],
+  INVOICED: ["PAID"],
+  PAID: [],
+  CANCELLED: [],
+};
+
+export const nextStatuses = (from: OrderStatus): readonly OrderStatus[] => NEXT[from];
+export const canTransition = (from: OrderStatus, to: OrderStatus): boolean => NEXT[from].includes(to);
+export const isCancellable = (status: OrderStatus): boolean => canTransition(status, "CANCELLED");
+
+export function assertTransition(from: OrderStatus, to: OrderStatus): void {
+  if (!canTransition(from, to)) throw new ApiError(409, "INVALID_TRANSITION", { from, to });
+}
+
+export type Overdue = "pickup" | "delivery" | null;
+
+/**
+ * "delivery": planned delivery has passed and the trip is not delivered or cancelled.
+ * "pickup": not loaded yet although the planned pickup has passed.
+ */
+export function overdueKind(
+  order: { status: OrderStatus; plannedPickupAt: Date; plannedDeliveryAt: Date },
+  now: Date,
+): Overdue {
+  if (!ACTIVE_STATUSES.includes(order.status)) return null;
+  if (order.plannedDeliveryAt.getTime() < now.getTime()) return "delivery";
+  if ((order.status === "NEW" || order.status === "ASSIGNED") && order.plannedPickupAt.getTime() < now.getTime()) return "pickup";
+  return null;
+}
+
+===== FILE: src\server\orders\deps.ts =====
+
+import { prisma } from "@/lib/prisma";
+import { getComplianceDeps } from "@/server/compliance/deps";
+import type { OrdersDeps } from "./ports";
+import { createOrdersRepos } from "./prisma-repos";
+
+let cached: OrdersDeps | undefined;
+
+/** Reuses everything of the compliance composition root (sessions, permissions, cargo, documents) and adds orders and imports. */
+export function getOrdersDeps(): OrdersDeps {
+  if (cached !== undefined) return cached;
+  const base = getComplianceDeps();
+  cached = {
+    sessions: base.sessions,
+    users: base.users,
+    engine: base.engine,
+    now: base.now,
+    get appUrl() {
+      return base.appUrl;
+    },
+    clients: base.clients,
+    vehicleKinds: base.vehicleKinds,
+    vehicles: base.vehicles,
+    drivers: base.drivers,
+    documents: base.documents,
+    plans: base.plans,
+    audit: base.audit,
+    cargo: base.cargo,
+    documentControl: base.documentControl,
+    ...createOrdersRepos(prisma),
+  };
+  return cached;
+}
+
+===== FILE: src\server\orders\handlers.ts =====
+
+import { minorToJson } from "@/lib/money";
+import { requirePermission, type AuthContext } from "@/server/auth/guards";
+import { parseId } from "@/server/domain/http";
+import { assertSameOrigin, handle, jsonResponse, readJson, ApiError } from "@/server/http";
+import { assignOrder } from "./assign";
+import { suggestAssignment } from "./auto-assign";
+import { listFree } from "./availability";
+import type { OrderEventRecord, OrderRecord, OrdersActor, OrdersDeps } from "./ports";
+import { assignSchema, createOrderSchema, parseOrderListParams, statusSchema, updateOrderSchema } from "./schema";
+import { cancelOrder, changeStatus, createOrder, getOrder, listOrders, updateOrder } from "./service";
+import { overdueKind } from "./status";
+import { parseInstant } from "@/server/assignment/handlers";
+
+const iso = (date: Date | null): string | null => (date === null ? null : date.toISOString());
+
+export function orderJson(order: OrderRecord, now: Date) {
+  return {
+    id: order.id,
+    number: order.number,
+    type: order.type,
+    status: order.status,
+    overdue: overdueKind(order, now),
+    clientId: order.clientId,
+    clientName: order.clientName,
+    vehicleId: order.vehicleId,
+    vehiclePlate: order.vehiclePlate,
+    driverId: order.driverId,
+    driverName: order.driverName,
+    cargoCategoryId: order.cargoCategoryId,
+    categoryCode: order.categoryCode,
+    categoryName: order.categoryName,
+    categoryNameRu: order.categoryNameRu,
+    categoryNameEn: order.categoryNameEn,
+    cargoDescription: order.cargoDescription,
+    weightKg: order.weightKg,
+    volumeM3: order.volumeM3,
+    priceMinor: minorToJson(order.priceMinor),
+    currency: order.currency,
+    originCountry: order.originCountry,
+    originCity: order.originCity,
+    originAddress: order.originAddress,
+    destinationCountry: order.destinationCountry,
+    destinationCity: order.destinationCity,
+    destinationAddress: order.destinationAddress,
+    plannedPickupAt: iso(order.plannedPickupAt),
+    plannedDeliveryAt: iso(order.plannedDeliveryAt),
+    actualPickupAt: iso(order.actualPickupAt),
+    actualDeliveryAt: iso(order.actualDeliveryAt),
+    borderCrossing: order.borderCrossing,
+    customsNotes: order.customsNotes,
+    cmrNumber: order.cmrNumber,
+    notes: order.notes,
+    cancelledAt: iso(order.cancelledAt),
+    cancelReason: order.cancelReason,
+    createdAt: iso(order.createdAt),
+  };
+}
+
+const eventJson = (event: OrderEventRecord) => ({
+  id: event.id,
+  type: event.type,
+  fromStatus: event.fromStatus,
+  toStatus: event.toStatus,
+  note: event.note,
+  actorName: event.actorName,
+  createdAt: event.createdAt.toISOString(),
+});
+
+export async function resolveActor(deps: OrdersDeps, ctx: AuthContext): Promise<OrdersActor> {
+  const driver = ctx.role === "DRIVER" ? await deps.drivers.findByUserId(ctx.companyId, ctx.userId) : null;
+  return { companyId: ctx.companyId, userId: ctx.userId, role: ctx.role, driverId: driver === null ? null : driver.id };
+}
+
+/** ORDERS VIEW. Drivers pass here and are then scoped to their own orders. */
+export async function requireOrdersViewer(request: Request, deps: OrdersDeps): Promise<OrdersActor> {
+  return resolveActor(deps, await requirePermission("ORDERS", "VIEW")(request, deps));
+}
+
+/** ORDERS EDIT, and never a driver, whatever the matrix says. */
+export async function requireOrdersEditor(request: Request, deps: OrdersDeps): Promise<OrdersActor> {
+  const ctx = await requirePermission("ORDERS", "EDIT")(request, deps);
+  if (ctx.role === "DRIVER") throw new ApiError(403, "FORBIDDEN");
+  return resolveActor(deps, ctx);
+}
+
+/** Status changes: ORDERS EDIT for staff; drivers need only ORDERS VIEW and are limited to their own orders and targets. */
+async function requireStatusMover(request: Request, deps: OrdersDeps): Promise<OrdersActor> {
+  const ctx = await requirePermission("ORDERS", "VIEW")(request, deps);
+  if (ctx.role !== "DRIVER" && !(await deps.engine.can(ctx.companyId, ctx.role, "ORDERS", "EDIT"))) {
+    throw new ApiError(403, "FORBIDDEN");
+  }
+  return resolveActor(deps, ctx);
+}
+
+export function handleListOrders(request: Request, deps: OrdersDeps): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersViewer(request, deps);
+    const now = deps.now();
+    const page = await listOrders(deps, actor, parseOrderListParams(new URL(request.url).searchParams, now));
+    return jsonResponse({ items: page.items.map((view) => orderJson(view.order, now)), total: page.total });
+  });
+}
+
+export function handleCreateOrder(request: Request, deps: OrdersDeps): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireOrdersEditor(request, deps);
+    const fields = await readJson(request, createOrderSchema);
+    return jsonResponse({ order: orderJson(await createOrder(deps, actor, fields), deps.now()) }, 201);
+  });
+}
+
+export function handleGetOrder(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersViewer(request, deps);
+    const { view, events, next } = await getOrder(deps, actor, parseId(id));
+    return jsonResponse({ order: orderJson(view.order, deps.now()), events: events.map(eventJson), nextStatuses: next });
+  });
+}
+
+export function handleUpdateOrder(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireOrdersEditor(request, deps);
+    const recordId = parseId(id);
+    const body = await readJson(request, updateOrderSchema);
+    return jsonResponse({ order: orderJson(await updateOrder(deps, actor, recordId, body), deps.now()) });
+  });
+}
+
+export function handleChangeStatus(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireStatusMover(request, deps);
+    const recordId = parseId(id);
+    const body = await readJson(request, statusSchema);
+    const order =
+      body.status === "CANCELLED"
+        ? await cancelOrder(deps, actor, recordId, body.reason ?? null)
+        : await changeStatus(deps, actor, recordId, body.status, { note: body.note ?? null });
+    return jsonResponse({ order: orderJson(order, deps.now()) });
+  });
+}
+
+export function handleAssignOrder(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireOrdersEditor(request, deps);
+    const recordId = parseId(id);
+    const body = await readJson(request, assignSchema);
+    return jsonResponse({ order: orderJson(await assignOrder(deps, actor, recordId, body), deps.now()) });
+  });
+}
+
+export function handleSuggestAssignment(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersEditor(request, deps);
+    return jsonResponse({ suggestion: await suggestAssignment(deps, actor.companyId, parseId(id)) });
+  });
+}
+
+/** Free vehicles and drivers for ?from=&to= (instants), or right now without a window. */
+export function handleAvailability(request: Request, deps: OrdersDeps): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersEditor(request, deps);
+    const params = new URL(request.url).searchParams;
+    const from = params.get("from");
+    const to = params.get("to");
+    let window = null;
+    if (from !== null || to !== null) {
+      const start = from === null ? null : parseInstant(from);
+      const end = to === null ? null : parseInstant(to);
+      if (start === null || end === null || end.getTime() < start.getTime()) throw new ApiError(400, "INVALID_WINDOW");
+      window = { start, end };
+    }
+    const free = await listFree(deps, actor.companyId, window);
+    return jsonResponse({
+      window: { start: free.window.start.toISOString(), end: free.window.end.toISOString() },
+      vehicles: free.vehicles.map((vehicle) => ({ id: vehicle.id, plate: vehicle.plate, kindId: vehicle.kindId, capacityKg: vehicle.capacityKg })),
+      drivers: free.drivers.map((driver) => ({ id: driver.id, fullName: driver.fullName })),
+    });
+  });
+}
+
+===== FILE: src\server\documents\storage.ts =====
+
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+/**
+ * Where uploaded document bytes live. Callers pass server-generated keys only; the file name a
+ * user sends never becomes part of a key. A cloud implementation can be added behind the same
+ * interface later without touching the service.
+ */
+export interface DocumentStorage {
+  readonly name: "local" | "memory";
+  put(key: string, bytes: Uint8Array): Promise<void>;
+  get(key: string): Promise<Uint8Array | null>;
+  delete(key: string): Promise<void>;
+}
+
+/** `<companyId>/<year>/<uuid>.<ext>`: the only key shape this module accepts. */
+const KEY_PATTERN = /^[A-Za-z0-9_-]{1,64}\/[0-9]{4}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:pdf|jpg|png)$/;
+
+export function isValidStorageKey(key: string): boolean {
+  return KEY_PATTERN.test(key);
+}
+
+export function buildStorageKey(companyId: string, year: number, uuid: string, ext: "pdf" | "jpg" | "png"): string {
+  const key = `${companyId}/${String(year).padStart(4, "0")}/${uuid}.${ext}`;
+  if (!isValidStorageKey(key)) throw new Error("invalid storage key parts");
+  return key;
+}
+
+function assertKey(key: string): void {
+  if (!isValidStorageKey(key)) throw new Error("invalid storage key");
+}
+
+export function createMemoryStorage(): DocumentStorage & { readonly keys: () => string[] } {
+  const files = new Map<string, Uint8Array>();
+  return {
+    name: "memory",
+    async put(key, bytes) {
+      assertKey(key);
+      if (files.has(key)) throw new Error("storage key already exists");
+      files.set(key, new Uint8Array(bytes));
+    },
+    async get(key) {
+      assertKey(key);
+      const found = files.get(key);
+      return found === undefined ? null : new Uint8Array(found);
+    },
+    async delete(key) {
+      assertKey(key);
+      files.delete(key);
+    },
+    keys: () => [...files.keys()],
+  };
+}
+
+export function createLocalStorage(rootDir: string): DocumentStorage {
+  if (rootDir.trim() === "") throw new Error("local storage needs a directory");
+  const root = path.resolve(rootDir);
+
+  /** The key shape already forbids dots and separators tricks; the prefix check is a second wall. */
+  const locate = (key: string): string => {
+    assertKey(key);
+    const full = path.resolve(root, ...key.split("/"));
+    if (!full.startsWith(root + path.sep)) throw new Error("storage key escapes the root");
+    return full;
+  };
+
+  return {
+    name: "local",
+    async put(key, bytes) {
+      const full = locate(key);
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, bytes, { flag: "wx", mode: 0o600 });
+    },
+    async get(key) {
+      const full = locate(key);
+      try {
+        return new Uint8Array(await readFile(full));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+      }
+    },
+    async delete(key) {
+      await rm(locate(key), { force: true });
+    },
+  };
+}
+
+export interface StorageEnv {
+  STORAGE_DRIVER?: string | undefined;
+  STORAGE_LOCAL_DIR?: string | undefined;
+}
+
+/** STORAGE_DRIVER = "local" (default) or "memory" (tests only, data is lost on restart). */
+export function createStorageFromEnv(env: StorageEnv): DocumentStorage {
+  const driver = env.STORAGE_DRIVER === undefined || env.STORAGE_DRIVER === "" ? "local" : env.STORAGE_DRIVER;
+  if (driver === "memory") return createMemoryStorage();
+  if (driver === "local") {
+    const dir = env.STORAGE_LOCAL_DIR === undefined || env.STORAGE_LOCAL_DIR.trim() === "" ? ".data/uploads" : env.STORAGE_LOCAL_DIR;
+    return createLocalStorage(dir);
+  }
+  throw new Error(`Unknown STORAGE_DRIVER "${driver}"`);
+}
+
+
+===== FILE: src\app\api\vehicles\route.ts =====
+
+import { getDomainDeps } from "@/server/domain/deps";
+import { handleCreateVehicle, handleListVehicles } from "@/server/vehicles/handlers";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request): Promise<Response> {
+  return handleListVehicles(request, getDomainDeps());
+}
+
+export async function POST(request: Request): Promise<Response> {
+  return handleCreateVehicle(request, getDomainDeps());
+}
+
+===== FILE: src\app\(app)\layout.tsx =====
+
+import { cookies } from "next/headers";
+import type { ReactNode } from "react";
+import { LocaleSwitcher } from "@/components/locale-switcher";
+import { LogoutButton } from "@/components/app/logout-button";
+import { NavLinks } from "@/components/app/nav-links";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { appMessages } from "@/lib/i18n/app-messages";
+import { LOCALE_COOKIE, createTranslator, resolveLocale } from "@/lib/i18n";
+
+export default async function AppLayout({ children }: Readonly<{ children: ReactNode }>) {
+  const store = await cookies();
+  const locale = resolveLocale(store.get(LOCALE_COOKIE)?.value);
+  const t = createTranslator(locale);
+  const m = appMessages[locale];
+
+  return (
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-40 border-b border-line bg-bg/90 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+          <a href="/" className="flex items-center gap-2 font-semibold tracking-tight">
+            <span aria-hidden="true" className="grid h-8 w-8 place-items-center rounded-md bg-road text-sm font-bold text-road-dash">
+              {t("app.name").charAt(0)}
+            </span>
+            <span>{t("app.name")}</span>
+          </a>
+          <div className="flex items-center gap-2">
+            <LocaleSwitcher
+              current={locale}
+              groupLabel={t("locale.group")}
+              names={{ uz: t("locale.uz"), ru: t("locale.ru"), en: t("locale.en") }}
+            />
+            <ThemeToggle
+              groupLabel={t("theme.group")}
+              labels={{ light: t("theme.light"), dark: t("theme.dark"), system: t("theme.system") }}
+            />
+            <LogoutButton label={m["shell.logout"]} />
+          </div>
+          <div className="w-full">
+            <NavLinks
+              label={m["shell.nav"]}
+              items={[
+                { href: "/clients", label: m["nav.clients"] },
+                { href: "/vehicles", label: m["nav.vehicles"] },
+                { href: "/drivers", label: m["nav.drivers"] },
+              ]}
+            />
+          </div>
+        </div>
+      </header>
+      <main className="mx-auto max-w-6xl space-y-5 px-4 py-6">{children}</main>
+    </div>
+  );
+}
+
+===== FILE: src\lib\i18n\index.ts =====
+
+import { en } from "./messages/en";
+import { ru } from "./messages/ru";
+import { uz } from "./messages/uz";
+import type { MessageKey } from "./messages/uz";
+import type { AppLocale } from "./locales";
+
+export * from "./locales";
+export type { MessageKey } from "./messages/uz";
+
+export type MessageParams = Readonly<Record<string, string | number>>;
+
+export const messages: Readonly<Record<AppLocale, Readonly<Record<MessageKey, string>>>> = { uz, ru, en };
+
+/** Replaces {name} placeholders. A placeholder without a matching param is left as written. */
+export function translate(locale: AppLocale, key: MessageKey, params?: MessageParams): string {
+  const template = messages[locale][key];
+  if (params === undefined) return template;
+  return template.replace(/\{(\w+)\}/g, (match: string, name: string) => {
+    const value = params[name];
+    return value === undefined ? match : String(value);
+  });
+}
+
+export type Translator = (key: MessageKey, params?: MessageParams) => string;
+
+export function createTranslator(locale: AppLocale): Translator {
+  return (key, params) => translate(locale, key, params);
+}

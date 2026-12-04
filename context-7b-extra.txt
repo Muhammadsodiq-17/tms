@@ -1,0 +1,676 @@
+﻿
+===== src/server/orders/ports.ts =====
+import type { Currency, ImportStatus, OrderEventType, OrderStatus, OrderType, Role } from "@prisma/client";
+import type { ComplianceDeps } from "@/server/compliance/ports";
+import type { Page } from "@/server/domain/ports";
+import type { AuditEntry } from "@/server/ports";
+
+export interface TimeWindow {
+  start: Date;
+  end: Date;
+}
+
+export interface OrderFields {
+  type: OrderType;
+  clientId: string;
+  cargoCategoryId: string;
+  cargoDescription: string;
+  weightKg: number;
+  volumeM3: number | null;
+  priceMinor: bigint;
+  currency: Currency;
+  originCountry: string;
+  originCity: string;
+  originAddress: string | null;
+  destinationCountry: string;
+  destinationCity: string;
+  destinationAddress: string | null;
+  plannedPickupAt: Date;
+  plannedDeliveryAt: Date;
+  borderCrossing: string | null;
+  customsNotes: string | null;
+  cmrNumber: string | null;
+  notes: string | null;
+}
+
+export interface OrderRecord extends OrderFields {
+  id: string;
+  companyId: string;
+  number: string;
+  status: OrderStatus;
+  clientName: string;
+  vehicleId: string | null;
+  vehiclePlate: string | null;
+  driverId: string | null;
+  driverName: string | null;
+  categoryCode: string;
+  categoryName: string;
+  categoryNameRu: string | null;
+  categoryNameEn: string | null;
+  actualPickupAt: Date | null;
+  actualDeliveryAt: Date | null;
+  cancelledAt: Date | null;
+  cancelReason: string | null;
+  createdAt: Date;
+}
+
+export interface OrdersActor {
+  companyId: string;
+  userId: string;
+  role: Role;
+  /** The Driver profile linked to the user; only set for the DRIVER role. */
+  driverId: string | null;
+}
+
+export interface OrderListQuery {
+  q: string | null;
+  type: OrderType | null;
+  status: OrderStatus | null;
+  clientId: string | null;
+  vehicleId: string | null;
+  driverId: string | null;
+  from: Date | null;
+  to: Date | null;
+  overdue: boolean;
+  now: Date;
+  limit: number;
+  offset: number;
+}
+
+export interface OrderEventRecord {
+  id: string;
+  type: OrderEventType;
+  fromStatus: OrderStatus | null;
+  toStatus: OrderStatus | null;
+  note: string | null;
+  actorName: string | null;
+  createdAt: Date;
+}
+
+export interface TripRecord {
+  id: string;
+  number: string;
+  status: OrderStatus;
+  vehicleId: string | null;
+  driverId: string | null;
+  plannedPickupAt: Date;
+  plannedDeliveryAt: Date;
+  originCity: string;
+  destinationCity: string;
+}
+
+export interface TripFilter {
+  window: TimeWindow;
+  excludeOrderId: string | null;
+  vehicleId: string | null;
+  driverId: string | null;
+  now: Date;
+}
+
+export interface Conflict {
+  orderId: string;
+  number: string;
+  resource: "vehicle" | "driver";
+  start: Date;
+  end: Date;
+}
+
+export interface StatusChange {
+  from: OrderStatus;
+  to: OrderStatus;
+  actorId: string;
+  note: string | null;
+  reason: string | null;
+  at: Date;
+}
+export type TransitionResult = { ok: true; order: OrderRecord } | { ok: false; reason: "NOT_FOUND" } | { ok: false; reason: "STALE" };
+
+export interface AssignRequest {
+  vehicleId: string;
+  driverId: string;
+  window: TimeWindow;
+  actorId: string;
+  now: Date;
+  note: string;
+}
+export type AssignResult =
+  | { ok: true; order: OrderRecord }
+  | { ok: false; reason: "NOT_FOUND" }
+  | { ok: false; reason: "NOT_ASSIGNABLE" }
+  | { ok: false; reason: "CONFLICT"; conflicts: Conflict[] };
+
+export type UpdateResult = { ok: true; order: OrderRecord } | { ok: false; reason: "NOT_FOUND" } | { ok: false; reason: "LOCKED" };
+
+// Every method takes companyId first and only ever touches that company's rows.
+export interface OrderRepo {
+  list(companyId: string, query: OrderListQuery): Promise<Page<OrderRecord>>;
+  find(companyId: string, id: string): Promise<OrderRecord | null>;
+  events(companyId: string, orderId: string): Promise<OrderEventRecord[]>;
+  /** Reserves the number and inserts the order and its CREATED event in one transaction. */
+  create(companyId: string, input: OrderFields, actorId: string, now: Date): Promise<OrderRecord>;
+  update(companyId: string, id: string, patch: Partial<OrderFields>, allowedStatuses: readonly OrderStatus[]): Promise<UpdateResult>;
+  /** Compare-and-set on the current status; writes the OrderEvent in the same transaction. */
+  transition(companyId: string, id: string, change: StatusChange): Promise<TransitionResult>;
+  /** Locks the vehicle and driver, re-checks overlaps, then assigns and writes the events, all in one transaction. */
+  assign(companyId: string, id: string, request: AssignRequest): Promise<AssignResult>;
+  activeTrips(companyId: string, filter: TripFilter): Promise<TripRecord[]>;
+  scheduleTrips(companyId: string, from: Date, to: Date): Promise<TripRecord[]>;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђ Excel import в”Ђв”Ђв”Ђв”Ђв”Ђ
+export type RowError = { row: number; field: string; code: string };
+/** The JSON-safe input of createOrderSchema (ids, ISO dates, price as a digit string). */
+export type ImportRowData = Record<string, string | number | null>;
+export type StoredImportRow = { row: number; data: ImportRowData };
+
+export interface ImportLookups {
+  clients: Array<{ id: string; name: string; tin: string | null; isActive: boolean }>;
+  categories: Array<{ id: string; code: string; name: string; nameRu: string | null; nameEn: string | null; isActive: boolean }>;
+}
+
+export interface ImportJobRecord {
+  id: string;
+  companyId: string;
+  status: ImportStatus;
+  fileName: string;
+  totalRows: number;
+  successRows: number;
+  failedRows: number;
+  errors: RowError[];
+  rows: StoredImportRow[];
+  createdAt: Date;
+}
+
+export interface ImportRepo {
+  lookups(companyId: string): Promise<ImportLookups>;
+  createJob(
+    companyId: string,
+    input: { fileName: string; totalRows: number; failedRows: number; errors: RowError[]; rows: StoredImportRow[]; actorId: string },
+  ): Promise<ImportJobRecord>;
+  findJob(companyId: string, id: string): Promise<ImportJobRecord | null>;
+  /** PENDING -> RUNNING, atomically; false when someone else already claimed it. */
+  claimJob(companyId: string, id: string): Promise<boolean>;
+  failJob(companyId: string, id: string, errors: RowError[]): Promise<void>;
+  /** Re-checks clients and categories, reserves the numbers, inserts every order with its CREATED event and completes the job, in one transaction. */
+  commitJob(companyId: string, id: string, rows: readonly OrderFields[], actorId: string, audit: AuditEntry): Promise<{ created: number }>;
+}
+
+export interface OrdersDeps extends ComplianceDeps {
+  readonly orders: OrderRepo;
+  readonly imports: ImportRepo;
+}
+
+===== src/server/orders/service.ts =====
+import type { OrderStatus } from "@prisma/client";
+import { notFound } from "@/server/domain/http";
+import type { Page } from "@/server/domain/ports";
+import { ApiError } from "@/server/http";
+import type { OrderEventRecord, OrderFields, OrderListQuery, OrderRecord, OrdersActor, OrdersDeps } from "./ports";
+import { defaultOrderQuery, orderRuleIssues, patchFields, type UpdateOrderBody } from "./schema";
+import { DRIVER_TARGETS, FINANCE_TARGETS, assertTransition, nextStatuses, overdueKind, type Overdue } from "./status";
+
+export interface OrderView {
+  order: OrderRecord;
+  overdue: Overdue;
+}
+
+export const BOARD_COLUMNS: readonly OrderStatus[] = ["NEW", "ASSIGNED", "LOADING", "IN_TRANSIT", "DELIVERED", "INVOICED", "PAID"];
+
+/** Drivers only ever see orders assigned to their own Driver profile. */
+const canSee = (actor: OrdersActor, order: OrderRecord): boolean =>
+  actor.role !== "DRIVER" || (actor.driverId !== null && order.driverId === actor.driverId);
+
+async function assertClient(deps: OrdersDeps, companyId: string, clientId: string): Promise<void> {
+  const client = await deps.clients.findById(companyId, clientId);
+  if (client === null) throw new ApiError(404, "CLIENT_NOT_FOUND");
+  if (!client.isActive) throw new ApiError(400, "CLIENT_INACTIVE");
+}
+
+async function assertCategory(deps: OrdersDeps, companyId: string, categoryId: string): Promise<void> {
+  const category = await deps.cargo.findCategory(companyId, categoryId);
+  if (category === null) throw new ApiError(404, "CATEGORY_NOT_FOUND");
+  if (!category.isActive) throw new ApiError(400, "CATEGORY_INACTIVE");
+}
+
+export async function listOrders(deps: OrdersDeps, actor: OrdersActor, query: OrderListQuery): Promise<Page<OrderView>> {
+  let scoped = query;
+  if (actor.role === "DRIVER") {
+    if (actor.driverId === null) return { items: [], total: 0 };
+    scoped = { ...query, driverId: actor.driverId };
+  }
+  const page = await deps.orders.list(actor.companyId, scoped);
+  return { items: page.items.map((order) => ({ order, overdue: overdueKind(order, query.now) })), total: page.total };
+}
+
+/** Statuses the actor may set by hand: no ASSIGNED (assign route), no INVOICED/PAID (finance); drivers get their three. */
+export function manualNextStatuses(actor: OrdersActor, status: OrderStatus): OrderStatus[] {
+  return nextStatuses(status).filter(
+    (next) =>
+      next !== "ASSIGNED" &&
+      !FINANCE_TARGETS.includes(next) &&
+      (actor.role !== "DRIVER" || DRIVER_TARGETS.includes(next)),
+  );
+}
+
+export async function getOrder(
+  deps: OrdersDeps,
+  actor: OrdersActor,
+  id: string,
+): Promise<{ view: OrderView; events: OrderEventRecord[]; next: OrderStatus[] }> {
+  const order = await deps.orders.find(actor.companyId, id);
+  if (order === null || !canSee(actor, order)) throw notFound();
+  const events = await deps.orders.events(actor.companyId, id);
+  return { view: { order, overdue: overdueKind(order, deps.now()) }, events, next: manualNextStatuses(actor, order.status) };
+}
+
+export async function createOrder(deps: OrdersDeps, actor: OrdersActor, fields: OrderFields): Promise<OrderRecord> {
+  await assertClient(deps, actor.companyId, fields.clientId);
+  await assertCategory(deps, actor.companyId, fields.cargoCategoryId);
+  return deps.orders.create(actor.companyId, fields, actor.userId, deps.now());
+}
+
+const SCHEDULING_FIELDS = ["cargoCategoryId", "plannedPickupAt", "plannedDeliveryAt"] as const;
+
+export async function updateOrder(deps: OrdersDeps, actor: OrdersActor, id: string, body: UpdateOrderBody): Promise<OrderRecord> {
+  const existing = await deps.orders.find(actor.companyId, id);
+  if (existing === null) throw notFound();
+  if (existing.status !== "NEW" && existing.status !== "ASSIGNED") throw new ApiError(409, "ORDER_LOCKED", { status: existing.status });
+
+  const patch = patchFields(body);
+  if (existing.status === "ASSIGNED") {
+    const locked = SCHEDULING_FIELDS.filter((key) => key in patch);
+    if (locked.length > 0) throw new ApiError(409, "FIELD_LOCKED", { fields: locked });
+  }
+  const issues = orderRuleIssues({ ...existing, ...patch });
+  if (issues.length > 0) throw new ApiError(400, "VALIDATION_FAILED", { issues });
+
+  if (patch.clientId !== undefined) await assertClient(deps, actor.companyId, patch.clientId);
+  if (patch.cargoCategoryId !== undefined) await assertCategory(deps, actor.companyId, patch.cargoCategoryId);
+
+  const result = await deps.orders.update(actor.companyId, id, patch, ["NEW", "ASSIGNED"]);
+  if (result.ok) return result.order;
+  if (result.reason === "NOT_FOUND") throw notFound();
+  throw new ApiError(409, "ORDER_LOCKED");
+}
+
+export interface StatusOptions {
+  reason?: string | null;
+  note?: string | null;
+  /** Only the invoice and payment modules pass this, to set INVOICED and PAID. */
+  allowFinance?: boolean;
+}
+
+/** One checked step along the flow. Each success writes an OrderEvent in the same transaction. */
+export async function changeStatus(
+  deps: OrdersDeps,
+  actor: OrdersActor,
+  id: string,
+  to: OrderStatus,
+  options: StatusOptions = {},
+): Promise<OrderRecord> {
+  const order = await deps.orders.find(actor.companyId, id);
+  if (order === null || !canSee(actor, order)) throw notFound();
+  if (actor.role === "DRIVER" && !DRIVER_TARGETS.includes(to)) throw new ApiError(403, "DRIVER_STATUS_FORBIDDEN");
+  if (to === "ASSIGNED") throw new ApiError(409, "ASSIGN_REQUIRED");
+  if (FINANCE_TARGETS.includes(to) && options.allowFinance !== true) throw new ApiError(409, "STATUS_MANAGED_BY_FINANCE");
+  assertTransition(order.status, to);
+
+  const result = await deps.orders.transition(actor.companyId, id, {
+    from: order.status,
+    to,
+    actorId: actor.userId,
+    note: options.note ?? null,
+    reason: to === "CANCELLED" ? (options.reason ?? null) : null,
+    at: deps.now(),
+  });
+  if (result.ok) return result.order;
+  if (result.reason === "NOT_FOUND") throw notFound();
+  throw new ApiError(409, "STATUS_CONFLICT");
+}
+
+export function cancelOrder(deps: OrdersDeps, actor: OrdersActor, id: string, reason: string | null): Promise<OrderRecord> {
+  return changeStatus(deps, actor, id, "CANCELLED", { reason });
+}
+
+export async function getBoard(
+  deps: OrdersDeps,
+  actor: OrdersActor,
+  perColumn = 30,
+): Promise<Array<{ status: OrderStatus; total: number; items: OrderView[] }>> {
+  const now = deps.now();
+  return Promise.all(
+    BOARD_COLUMNS.map(async (status) => {
+      const page = await listOrders(deps, actor, { ...defaultOrderQuery(now), status, limit: perColumn });
+      return { status, total: page.total, items: page.items };
+    }),
+  );
+}
+
+===== src/server/orders/status.ts =====
+import type { OrderStatus } from "@prisma/client";
+import { ApiError } from "@/server/http";
+
+export const STATUS_FLOW: readonly OrderStatus[] = ["NEW", "ASSIGNED", "LOADING", "IN_TRANSIT", "DELIVERED", "INVOICED", "PAID"];
+export const ACTIVE_STATUSES: readonly OrderStatus[] = ["NEW", "ASSIGNED", "LOADING", "IN_TRANSIT"];
+
+/** The only statuses a driver may set, and only on their own orders. */
+export const DRIVER_TARGETS: readonly OrderStatus[] = ["LOADING", "IN_TRANSIT", "DELIVERED"];
+/** Set by the invoice and payment modules, never by hand. */
+export const FINANCE_TARGETS: readonly OrderStatus[] = ["INVOICED", "PAID"];
+
+// One step forward only. CANCELLED is possible from every state before DELIVERED.
+const NEXT: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
+  NEW: ["ASSIGNED", "CANCELLED"],
+  ASSIGNED: ["LOADING", "CANCELLED"],
+  LOADING: ["IN_TRANSIT", "CANCELLED"],
+  IN_TRANSIT: ["DELIVERED", "CANCELLED"],
+  DELIVERED: ["INVOICED"],
+  INVOICED: ["PAID"],
+  PAID: [],
+  CANCELLED: [],
+};
+
+export const nextStatuses = (from: OrderStatus): readonly OrderStatus[] => NEXT[from];
+export const canTransition = (from: OrderStatus, to: OrderStatus): boolean => NEXT[from].includes(to);
+export const isCancellable = (status: OrderStatus): boolean => canTransition(status, "CANCELLED");
+
+export function assertTransition(from: OrderStatus, to: OrderStatus): void {
+  if (!canTransition(from, to)) throw new ApiError(409, "INVALID_TRANSITION", { from, to });
+}
+
+export type Overdue = "pickup" | "delivery" | null;
+
+/**
+ * "delivery": planned delivery has passed and the trip is not delivered or cancelled.
+ * "pickup": not loaded yet although the planned pickup has passed.
+ */
+export function overdueKind(
+  order: { status: OrderStatus; plannedPickupAt: Date; plannedDeliveryAt: Date },
+  now: Date,
+): Overdue {
+  if (!ACTIVE_STATUSES.includes(order.status)) return null;
+  if (order.plannedDeliveryAt.getTime() < now.getTime()) return "delivery";
+  if ((order.status === "NEW" || order.status === "ASSIGNED") && order.plannedPickupAt.getTime() < now.getTime()) return "pickup";
+  return null;
+}
+
+===== src/server/orders/deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { getComplianceDeps } from "@/server/compliance/deps";
+import type { OrdersDeps } from "./ports";
+import { createOrdersRepos } from "./prisma-repos";
+
+let cached: OrdersDeps | undefined;
+
+/** Reuses everything of the compliance composition root (sessions, permissions, cargo, documents) and adds orders and imports. */
+export function getOrdersDeps(): OrdersDeps {
+  if (cached !== undefined) return cached;
+  const base = getComplianceDeps();
+  cached = {
+    sessions: base.sessions,
+    users: base.users,
+    engine: base.engine,
+    now: base.now,
+    get appUrl() {
+      return base.appUrl;
+    },
+    clients: base.clients,
+    vehicleKinds: base.vehicleKinds,
+    vehicles: base.vehicles,
+    drivers: base.drivers,
+    documents: base.documents,
+    plans: base.plans,
+    audit: base.audit,
+    cargo: base.cargo,
+    documentControl: base.documentControl,
+    ...createOrdersRepos(prisma),
+  };
+  return cached;
+}
+
+===== src/server/orders/numbering.ts =====
+import type { Prisma } from "@prisma/client";
+
+export function formatOrderNumber(year: number, sequence: number): string {
+  return `${year}-${String(sequence).padStart(6, "0")}`;
+}
+
+/**
+ * Reserves `count` consecutive numbers for a company inside the caller's transaction. The UPDATE takes the
+ * company row lock, so concurrent transactions queue up and can never receive the same number; a rolled
+ * back transaction gives its numbers back. (Dependency-free so scripts/check-numbering.ts can run it.)
+ */
+export async function reserveOrderNumbers(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  count: number,
+  year: number,
+): Promise<string[]> {
+  if (!Number.isInteger(count) || count < 1) throw new Error("count must be a positive integer");
+  const { nextOrderNumber } = await tx.company.update({
+    where: { id: companyId },
+    data: { nextOrderNumber: { increment: count } },
+    select: { nextOrderNumber: true },
+  });
+  const first = nextOrderNumber - count;
+  return Array.from({ length: count }, (_, index) => formatOrderNumber(year, first + index));
+}
+
+===== src/server/ports.ts =====
+import type { PermissionAction, PermissionArea, Role, UserStatus } from "@prisma/client";
+import type { AppLocale } from "@/lib/i18n/locales";
+import type { SessionStore } from "@/server/auth/session";
+import type { SmsProvider } from "@/server/auth/sms-provider";
+import type { EmailProvider } from "@/server/email/provider";
+import type { KeyValueStore } from "@/server/kv";
+import type { PermissionEngine } from "@/server/permissions/engine";
+
+export type AuditJson = string | number | boolean | AuditJson[] | { [key: string]: AuditJson };
+
+export interface AuditEntry {
+  companyId: string | null;
+  actorId: string | null;
+  actorRole: Role | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  before?: AuditJson;
+  after?: AuditJson;
+  ip: string | null;
+  userAgent: string | null;
+}
+
+export interface UserRecord {
+  id: string;
+  companyId: string | null;
+  role: Role;
+  status: UserStatus;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  locale: AppLocale;
+  inviteExpiresAt: Date | null;
+}
+
+export interface NewInvite {
+  companyId: string;
+  role: Role;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  via: "PHONE" | "EMAIL";
+  tokenHash: string | null;
+  expiresAt: Date;
+  invitedById: string;
+}
+
+export interface RefreshInvite {
+  role: Role;
+  fullName: string;
+  tokenHash: string | null;
+  expiresAt: Date;
+  invitedById: string;
+}
+
+export interface UserRepo {
+  findById(id: string): Promise<UserRecord | null>;
+  findByPhone(phone: string): Promise<UserRecord | null>;
+  findByEmail(email: string): Promise<UserRecord | null>;
+  findByInviteTokenHash(tokenHash: string): Promise<UserRecord | null>;
+  listByCompany(companyId: string): Promise<UserRecord[]>;
+  createInvite(input: NewInvite): Promise<UserRecord>;
+  /** Scoped: only a PENDING user of this company can be refreshed. */
+  refreshInvite(companyId: string, userId: string, input: RefreshInvite): Promise<UserRecord>;
+  /** Activates a pending user, optionally binding a verified phone, and stamps the login time. */
+  completeLogin(userId: string, options: { phone?: string; now: Date }): Promise<UserRecord>;
+  setLocale(userId: string, locale: AppLocale): Promise<void>;
+}
+
+export interface CreateCompanyInput {
+  companyName: string;
+  fullName: string;
+  phone: string;
+  locale: AppLocale;
+  now: Date;
+}
+
+export interface CreatedCompany {
+  company: { id: string; name: string };
+  user: UserRecord;
+}
+
+export interface CompanyRepo {
+  /** Creates the company, its OWNER and all trial defaults in one transaction. */
+  createWithOwner(input: CreateCompanyInput): Promise<CreatedCompany>;
+  findById(companyId: string): Promise<{ id: string; name: string; baseCurrency: string } | null>;
+}
+
+export interface PermissionCell {
+  role: Role;
+  area: PermissionArea;
+  action: PermissionAction;
+  allowed: boolean;
+}
+
+export interface PermissionRepo {
+  listByCompany(companyId: string): Promise<PermissionCell[]>;
+  /** Applies the changes and writes the audit entry in the same transaction. */
+  applyChanges(companyId: string, changes: readonly PermissionCell[], audit: AuditEntry): Promise<void>;
+}
+
+export interface AuditRepo {
+  write(entry: AuditEntry): Promise<void>;
+}
+
+export interface AppDeps {
+  readonly kv: KeyValueStore;
+  readonly users: UserRepo;
+  readonly companies: CompanyRepo;
+  readonly permissions: PermissionRepo;
+  readonly audit: AuditRepo;
+  readonly sessions: SessionStore;
+  readonly engine: PermissionEngine;
+  readonly sms: SmsProvider;
+  readonly email: EmailProvider;
+  readonly secret: string;
+  readonly appUrl: string;
+  readonly isProduction: boolean;
+  readonly now: () => Date;
+}
+
+===== prisma =====
+model InvoiceItem {
+  id             String  @id @default(cuid())
+  companyId      String
+  invoiceId      String
+  orderId        String?
+  description    String
+  quantity       Int     @default(1)
+  unitPriceMinor BigInt
+  totalMinor     BigInt
+  sortOrder      Int     @default(0)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  order   Order?  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, invoiceId])
+  @@index([companyId, orderId])
+}
+model ExchangeRate {
+  id          String   @id @default(cuid())
+  companyId   String
+  currency    Currency // never equal to company.baseCurrency (service rule)
+  rateScaled  BigInt // base-currency units per 1 unit of currency, times 1_000_000
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  updatedBy User?   @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, currency])
+}
+model ExchangeRateHistory {
+  id             String   @id @default(cuid())
+  companyId      String
+  currency       Currency
+  oldRateScaled  BigInt?
+  newRateScaled  BigInt
+  reason         String?
+  changedById    String?
+  changedAt      DateTime @default(now())
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  changedBy User?   @relation(fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, currency, changedAt])
+}
+model AuditLog {
+  id         String   @id @default(cuid())
+  companyId  String? // null only for platform-level SUPERADMIN actions
+  actorId    String?
+  actorRole  Role?
+  action     String
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  actor   User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([companyId, entityType, entityId])
+  @@index([actorId])
+}
+enum PermissionArea {
+  ORDERS
+  DRIVERS
+  VEHICLES
+  CLIENTS
+  FINANCE
+  REPORTS
+  DOCUMENTS
+  INVENTORY
+  SCHEDULE
+  CARGO_BOARD
+  ROUTING
+  SETTINGS
+  USERS
+}
+enum PermissionAction {
+  VIEW
+  EDIT
+  DELETE
+}
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  VOID
+}

@@ -90,6 +90,11 @@ function createPaymentWorld(): PaymentWorld {
     const row = paymentRows.get(id);
     return row !== undefined && row.companyId === companyId ? row : null;
   };
+  const orderRow = (orderId: string): OrderRecord => {
+    const found = orderRows.get(orderId);
+    if (found === undefined) throw new Error(`unknown order ${orderId}`);
+    return found;
+  };
 
   const orders: OrderRepo = {
     list: unused,
@@ -211,12 +216,6 @@ function createPaymentWorld(): PaymentWorld {
     },
   } as unknown as PaymentsDeps;
 
-  const orderRow = (orderId: string): OrderRecord => {
-    const found = orderRows.get(orderId);
-    if (found === undefined) throw new Error(`unknown order ${orderId}`);
-    return found;
-  };
-
   return {
     deps,
     dw,
@@ -321,10 +320,8 @@ function createPaymentWorld(): PaymentWorld {
     orderStatus(orderId) {
       return orderRow(orderId).status;
     },
-        setOrderStatus(orderId, status) {
-      const row = orderRows.get(orderId);
-      if (row === undefined) throw new Error(`unknown order ${orderId}`);
-      row.status = status;
+    setOrderStatus(orderId, status) {
+      orderRow(orderId).status = status;
     },
     payment(id) {
       const row = paymentRows.get(id);
@@ -519,7 +516,7 @@ describe("payment service", () => {
       expect(again.invoice.status).toBe("PAID");
     });
 
-        it("answers 409 and changes nothing when an order is not in the expected status", async () => {
+    it("answers 409 and changes nothing when an order is not in the expected status", async () => {
       const order = w.addOrder(a, "INVOICED");
       const invoice = w.addInvoice(a, { totalMinor: 100n, orderIds: [order.id] });
       const { payment } = await recordPayment(w.deps, a.actor, invoice.id, pay(100n));

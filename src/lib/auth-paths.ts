@@ -22,6 +22,8 @@ export const PROTECTED_PREFIXES: readonly string[] = [
   "/calculator",
   "/routing",
   "/tracking",
+  "/map",
+  "/driver",
   "/notifications",
   "/onboarding",
   "/settings",

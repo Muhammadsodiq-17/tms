@@ -199,7 +199,7 @@ enum SmsStatus {
 // ───────────────────────── Tenant root ─────────────────────────
 
 model Company {
-  id                String   @id @default(cuid())
+  id                String    @id @default(cuid())
   name              String
   legalName         String?
   tin               String?
@@ -207,15 +207,15 @@ model Company {
   email             String?
   address           String?
   city              String?
-  baseCurrency      Currency @default(UZS)
-  defaultLocale     Locale   @default(UZ)
-  timezone          String   @default("Asia/Tashkent")
+  baseCurrency      Currency  @default(UZS)
+  defaultLocale     Locale    @default(UZ)
+  timezone          String    @default("Asia/Tashkent")
   logoKey           String?
-  nextOrderNumber   Int      @default(1)
-  nextInvoiceNumber Int      @default(1)
-  isActive          Boolean  @default(true)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  nextOrderNumber   Int       @default(1)
+  nextInvoiceNumber Int       @default(1)
+  isActive          Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
   deletedAt         DateTime?
 
   users                   User[]
@@ -252,6 +252,7 @@ model Company {
   tourProgress            TourProgress[]
   importJobs              ImportJob[]
   notifications           Notification[]
+  pushSubscriptions       PushSubscription[]
   notificationPreferences NotificationPreference[]
   telegramLinks           TelegramLink[]
   smsLogs                 SmsLog[]
@@ -295,6 +296,7 @@ model User {
   importJobs              ImportJob[]
   tourProgress            TourProgress[]
   notifications           Notification[]
+  pushSubscriptions       PushSubscription[]
   notificationPreferences NotificationPreference[]
   telegramLink            TelegramLink?
   smsLogs                 SmsLog[]
@@ -410,24 +412,24 @@ model Vehicle {
 }
 
 model Driver {
-  id                    String    @id @default(cuid())
-  companyId             String
-  userId                String?   @unique
-  fullName              String
-  phone                 String
-  licenseNumber         String?
-  licenseExpiresAt      DateTime?
-  hireDate              DateTime?
-  payCurrency           Currency  @default(UZS)
-  defaultBasePayMinor   BigInt    @default(0)
-  defaultPerTripPayMinor BigInt   @default(0)
-  isActive              Boolean   @default(true)
-  notes                 String?
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
+  id                     String    @id @default(cuid())
+  companyId              String
+  userId                 String?   @unique
+  fullName               String
+  phone                  String
+  licenseNumber          String?
+  licenseExpiresAt       DateTime?
+  hireDate               DateTime?
+  payCurrency            Currency  @default(UZS)
+  defaultBasePayMinor    BigInt    @default(0)
+  defaultPerTripPayMinor BigInt    @default(0)
+  isActive               Boolean   @default(true)
+  notes                  String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
-  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  user           User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  company        Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user           User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
   orders         Order[]
   documents      Document[]
   expenses       Expense[]
@@ -523,12 +525,12 @@ model Order {
   createdAt          DateTime    @default(now())
   updatedAt          DateTime    @updatedAt
 
-  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  client        Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
-  vehicle       Vehicle?      @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
-  driver        Driver?       @relation(fields: [driverId], references: [id], onDelete: Restrict)
-  cargoCategory CargoCategory @relation(fields: [cargoCategoryId], references: [id], onDelete: Restrict)
-  createdBy     User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client        Client         @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  vehicle       Vehicle?       @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver        Driver?        @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  cargoCategory CargoCategory  @relation(fields: [cargoCategoryId], references: [id], onDelete: Restrict)
+  createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
   events        OrderEvent[]
   documents     Document[]
   expenses      Expense[]
@@ -611,13 +613,13 @@ model Document {
 }
 
 model DocumentPolicy {
-  id                  String         @id @default(cuid())
-  companyId           String         @unique
-  mode                DocumentMode   @default(WARN_ONLY)
-  warnDaysBeforeExpiry Int           @default(30)
-  requiredTypes       DocumentType[]
-  createdAt           DateTime       @default(now())
-  updatedAt           DateTime       @updatedAt
+  id                   String         @id @default(cuid())
+  companyId            String         @unique
+  mode                 DocumentMode   @default(WARN_ONLY)
+  warnDaysBeforeExpiry Int            @default(30)
+  requiredTypes        DocumentType[]
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 }
@@ -707,21 +709,21 @@ model MaintenanceRecord {
 }
 
 model PayrollEntry {
-  id               String    @id @default(cuid())
-  companyId        String
-  driverId         String
-  periodStart      DateTime
-  periodEnd        DateTime
-  currency         Currency
-  basePayMinor     BigInt
-  tripCount        Int       @default(0)
-  perTripPayMinor  BigInt    @default(0) // rate per trip
-  deductionsMinor  BigInt    @default(0)
-  netPayMinor      BigInt // snapshot: base + tripCount * perTrip - deductions
-  paidAt           DateTime?
-  notes            String?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id              String    @id @default(cuid())
+  companyId       String
+  driverId        String
+  periodStart     DateTime
+  periodEnd       DateTime
+  currency        Currency
+  basePayMinor    BigInt
+  tripCount       Int       @default(0)
+  perTripPayMinor BigInt    @default(0) // rate per trip
+  deductionsMinor BigInt    @default(0)
+  netPayMinor     BigInt // snapshot: base + tripCount * perTrip - deductions
+  paidAt          DateTime?
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   driver  Driver  @relation(fields: [driverId], references: [id], onDelete: Restrict)
@@ -823,14 +825,14 @@ model ExchangeRate {
 }
 
 model ExchangeRateHistory {
-  id             String   @id @default(cuid())
-  companyId      String
-  currency       Currency
-  oldRateScaled  BigInt?
-  newRateScaled  BigInt
-  reason         String?
-  changedById    String?
-  changedAt      DateTime @default(now())
+  id            String   @id @default(cuid())
+  companyId     String
+  currency      Currency
+  oldRateScaled BigInt?
+  newRateScaled BigInt
+  reason        String?
+  changedById   String?
+  changedAt     DateTime @default(now())
 
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   changedBy User?   @relation(fields: [changedById], references: [id], onDelete: SetNull)
@@ -1012,25 +1014,25 @@ model StockMovement {
 // ───────────────────────── Plans and subscriptions ─────────────────────────
 
 model Plan {
-  id                 String   @id @default(cuid())
-  code               String   @unique
-  name               String
-  maxVehicles        Int
-  maxUsers           Int?
-  trialDays          Int      @default(14)
-  monthlyPriceMinor  BigInt   @default(0)
-  currency           Currency @default(UZS)
-  includesGps        Boolean  @default(false)
-  includesRouting    Boolean  @default(false)
-  includesAnalytics  Boolean  @default(false)
-  includesInventory  Boolean  @default(false)
-  includesApiAccess  Boolean  @default(false)
-  includesTelegram   Boolean  @default(false)
-  includesSms        Boolean  @default(false)
-  sortOrder          Int      @default(0)
-  isActive           Boolean  @default(true)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  id                String   @id @default(cuid())
+  code              String   @unique
+  name              String
+  maxVehicles       Int
+  maxUsers          Int?
+  trialDays         Int      @default(14)
+  monthlyPriceMinor BigInt   @default(0)
+  currency          Currency @default(UZS)
+  includesGps       Boolean  @default(false)
+  includesRouting   Boolean  @default(false)
+  includesAnalytics Boolean  @default(false)
+  includesInventory Boolean  @default(false)
+  includesApiAccess Boolean  @default(false)
+  includesTelegram  Boolean  @default(false)
+  includesSms       Boolean  @default(false)
+  sortOrder         Int      @default(0)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   subscriptions Subscription[]
 }
@@ -1060,9 +1062,9 @@ model Subscription {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
-  company  Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  plan     Plan                @relation(fields: [planId], references: [id], onDelete: Restrict)
-  addOns   SubscriptionAddOn[]
+  company Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  plan    Plan                @relation(fields: [planId], references: [id], onDelete: Restrict)
+  addOns  SubscriptionAddOn[]
 
   @@index([planId])
   @@index([status, currentPeriodEnd])
@@ -1199,6 +1201,23 @@ model TelegramLink {
 
   @@unique([companyId, chatId])
   @@index([companyId])
+}
+
+model PushSubscription {
+  id           String   @id @default(cuid())
+  companyId    String
+  userId       String
+  endpointHash String // SHA-256 hex of the endpoint, used for lookups
+  endpoint     String
+  p256dh       String
+  auth         String
+  createdAt    DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, endpointHash])
+  @@index([companyId, userId])
 }
 
 model SmsLog {

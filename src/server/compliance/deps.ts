@@ -24,6 +24,7 @@ export function getComplianceDeps(): ComplianceDeps {
     drivers: base.drivers,
     documents: base.documents,
     plans: base.plans,
+    entitlements: base.entitlements,
     audit: getDeps().audit,
     ...createComplianceRepos(prisma),
   };

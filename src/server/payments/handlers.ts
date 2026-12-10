@@ -5,6 +5,7 @@ import type { FinanceDeps } from "@/server/finance/ports";
 import { assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
 import { parsePaymentListParams, parsePaymentTotalsParams, recordPaymentSchema, toRecordPaymentInput, voidPaymentSchema } from "./schema";
 import { getPayment, listPayments, paymentTotals, recordPayment, voidPayment } from "./service";
+import { requireWritable } from "@/server/plans/writable";
 
 export function handleListPayments(request: Request, deps: FinanceDeps): Promise<Response> {
   return handle(async () => {
@@ -47,6 +48,7 @@ export function handleRecordPayment(request: Request, deps: FinanceDeps, invoice
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const actor = await requireFinance(request, deps, "EDIT");
+    await requireWritable(request, deps, actor);
     const id = parseId(invoiceId);
     const body = await readJson(request, recordPaymentSchema);
     const result = await recordPayment(deps, actor, id, toRecordPaymentInput(body, deps.now()));
@@ -59,6 +61,7 @@ export function handleVoidPayment(request: Request, deps: FinanceDeps, id: strin
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const actor = await requireFinance(request, deps, "DELETE");
+    await requireWritable(request, deps, actor);
     const paymentId = parseId(id);
     const body = await readJson(request, voidPaymentSchema);
     const result = await voidPayment(deps, actor, paymentId, body.reason);

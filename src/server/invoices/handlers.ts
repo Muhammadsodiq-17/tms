@@ -7,6 +7,7 @@ import { assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http"
 import { buildInvoicePdf } from "./pdf";
 import { createInvoiceSchema, parseInvoiceListParams, toInvoiceFields, toInvoicePatch, updateInvoiceSchema, voidSchema } from "./schema";
 import { createInvoice, getInvoice, listInvoices, sendInvoice, updateInvoice, voidInvoice } from "./service";
+import { requireWritable } from "@/server/plans/writable";
 
 export function handleListInvoices(request: Request, deps: FinanceDeps): Promise<Response> {
   return handle(async () => {
@@ -22,6 +23,7 @@ export function handleCreateInvoice(request: Request, deps: FinanceDeps): Promis
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const actor = await requireFinance(request, deps, "EDIT");
+    await requireWritable(request, deps, actor);
     const fields = toInvoiceFields(await readJson(request, createInvoiceSchema));
     return jsonResponse({ invoice: invoiceJson(await createInvoice(deps, actor, fields), deps.now()) }, 201);
   });
@@ -39,6 +41,7 @@ export function handleUpdateInvoice(request: Request, deps: FinanceDeps, id: str
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const actor = await requireFinance(request, deps, "EDIT");
+    await requireWritable(request, deps, actor);
     const invoiceId = parseId(id);
     const patch = toInvoicePatch(await readJson(request, updateInvoiceSchema));
     return jsonResponse({ invoice: invoiceJson(await updateInvoice(deps, actor, invoiceId, patch), deps.now()) });
@@ -49,6 +52,7 @@ export function handleSendInvoice(request: Request, deps: FinanceDeps, id: strin
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const actor = await requireFinance(request, deps, "EDIT");
+    await requireWritable(request, deps, actor);
     return jsonResponse({ invoice: invoiceJson(await sendInvoice(deps, actor, parseId(id)), deps.now()) });
   });
 }
@@ -58,6 +62,7 @@ export function handleVoidInvoice(request: Request, deps: FinanceDeps, id: strin
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const actor = await requireFinance(request, deps, "DELETE");
+    await requireWritable(request, deps, actor);
     const invoiceId = parseId(id);
     const body = await readJson(request, voidSchema);
     return jsonResponse({ invoice: invoiceJson(await voidInvoice(deps, actor, invoiceId, body.reason), deps.now()) });

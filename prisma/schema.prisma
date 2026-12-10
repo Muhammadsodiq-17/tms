@@ -232,6 +232,7 @@ model Company {
   documentPolicy          DocumentPolicy?
   expenses                Expense[]
   fuelLogs                FuelLog[]
+  fuelAnomalyPercent      Int                      @default(20)
   maintenanceRecords      MaintenanceRecord[]
   payrollEntries          PayrollEntry[]
   invoices                Invoice[]

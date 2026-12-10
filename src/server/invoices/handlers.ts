@@ -1,132 +1,118 @@
-import type { PermissionAction } from "@prisma/client";
-import { minorToJson } from "@/lib/money";
-import { requirePermission } from "@/server/auth/guards";
-import { parseId } from "@/server/domain/http";
-import { ApiError, assertSameOrigin, getRequestMeta, handle, jsonResponse, readJson } from "@/server/http";
-import type { InvoiceRecord, InvoiceSummary, InvoicesActor, InvoicesDeps } from "./ports";
-import {
-  createInvoiceSchema,
-  parseInvoiceListParams,
-  toInvoiceFields,
-  toInvoicePatch,
-  updateInvoiceSchema,
-  voidSchema,
-} from "./schema";
-import { createInvoice, getInvoice, isOverdue, listInvoices, sendInvoice, updateInvoice, voidInvoice } from "./service";
+import { notFound, parseId } from "@/server/domain/http";
+import type { AppLocale } from "@/lib/i18n/locales";
+import { requireFinance } from "@/server/finance/access";
+import { invoiceJson, invoiceSummaryJson } from "@/server/finance/json";
+import type { FinanceDeps } from "@/server/finance/ports";
+import { assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
+import { buildInvoicePdf } from "./pdf";
+import { createInvoiceSchema, parseInvoiceListParams, toInvoiceFields, toInvoicePatch, updateInvoiceSchema, voidSchema } from "./schema";
+import { createInvoice, getInvoice, listInvoices, sendInvoice, updateInvoice, voidInvoice } from "./service";
 
-const iso = (date: Date | null): string | null => (date === null ? null : date.toISOString());
-const day = (date: Date | null): string | null => (date === null ? null : date.toISOString().slice(0, 10));
-
-export function invoiceSummaryJson(invoice: InvoiceSummary, now: Date) {
-  return {
-    id: invoice.id,
-    number: invoice.number,
-    clientId: invoice.clientId,
-    clientName: invoice.clientName,
-    status: invoice.status,
-    overdue: isOverdue(invoice, now),
-    currency: invoice.currency,
-    exchangeRateScaled: minorToJson(invoice.exchangeRateScaled),
-    issueDate: day(invoice.issueDate),
-    dueDate: day(invoice.dueDate),
-    subtotalMinor: minorToJson(invoice.subtotalMinor),
-    taxRateBps: invoice.taxRateBps,
-    taxMinor: minorToJson(invoice.taxMinor),
-    totalMinor: minorToJson(invoice.totalMinor),
-    paidMinor: minorToJson(invoice.paidMinor),
-    balanceMinor: minorToJson(invoice.totalMinor - invoice.paidMinor),
-    notes: invoice.notes,
-    sentAt: iso(invoice.sentAt),
-    voidedAt: iso(invoice.voidedAt),
-    createdAt: iso(invoice.createdAt),
-  };
-}
-
-export function invoiceJson(invoice: InvoiceRecord, now: Date) {
-  return {
-    ...invoiceSummaryJson(invoice, now),
-    items: invoice.items.map((item) => ({
-      id: item.id,
-      orderId: item.orderId,
-      description: item.description,
-      quantity: item.quantity,
-      unitPriceMinor: minorToJson(item.unitPriceMinor),
-      totalMinor: minorToJson(item.totalMinor),
-      sortOrder: item.sortOrder,
-    })),
-  };
-}
-
-/**
- * FINANCE area, checked on the server with the permission matrix, and never a driver whatever the matrix
- * says. The company and the user come from the session, never from the request.
- */
-export async function requireFinanceActor(
-  request: Request,
-  deps: InvoicesDeps,
-  action: PermissionAction,
-): Promise<InvoicesActor> {
-  const ctx = await requirePermission("FINANCE", action)(request, deps);
-  if (ctx.role === "DRIVER") throw new ApiError(403, "FORBIDDEN");
-  const meta = getRequestMeta(request);
-  return { companyId: ctx.companyId, userId: ctx.userId, role: ctx.role, ip: meta.ip, userAgent: meta.userAgent };
-}
-
-export function handleListInvoices(request: Request, deps: InvoicesDeps): Promise<Response> {
+export function handleListInvoices(request: Request, deps: FinanceDeps): Promise<Response> {
   return handle(async () => {
-    const actor = await requireFinanceActor(request, deps, "VIEW");
+    const actor = await requireFinance(request, deps, "VIEW");
     const now = deps.now();
     const page = await listInvoices(deps, actor.companyId, parseInvoiceListParams(new URL(request.url).searchParams, now));
     return jsonResponse({ items: page.items.map((invoice) => invoiceSummaryJson(invoice, now)), total: page.total });
   });
 }
 
-export function handleGetInvoice(request: Request, deps: InvoicesDeps, id: string): Promise<Response> {
+/** Creates a DRAFT. Order items must be DELIVERED, of this client and currency, and not on another live invoice. */
+export function handleCreateInvoice(request: Request, deps: FinanceDeps): Promise<Response> {
   return handle(async () => {
-    const actor = await requireFinanceActor(request, deps, "VIEW");
-    const invoice = await getInvoice(deps, actor.companyId, parseId(id));
-    return jsonResponse({ invoice: invoiceJson(invoice, deps.now()) });
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireFinance(request, deps, "EDIT");
+    const fields = toInvoiceFields(await readJson(request, createInvoiceSchema));
+    return jsonResponse({ invoice: invoiceJson(await createInvoice(deps, actor, fields), deps.now()) }, 201);
   });
 }
 
-export function handleCreateInvoice(request: Request, deps: InvoicesDeps): Promise<Response> {
+export function handleGetInvoice(request: Request, deps: FinanceDeps, id: string): Promise<Response> {
   return handle(async () => {
-    assertSameOrigin(request, deps.appUrl);
-    const actor = await requireFinanceActor(request, deps, "EDIT");
-    const body = await readJson(request, createInvoiceSchema);
-    const invoice = await createInvoice(deps, actor, toInvoiceFields(body));
-    return jsonResponse({ invoice: invoiceJson(invoice, deps.now()) }, 201);
+    const actor = await requireFinance(request, deps, "VIEW");
+    return jsonResponse({ invoice: invoiceJson(await getInvoice(deps, actor.companyId, parseId(id)), deps.now()) });
   });
 }
 
-export function handleUpdateInvoice(request: Request, deps: InvoicesDeps, id: string): Promise<Response> {
+/** Only a DRAFT can be changed; anything else answers 409 INVOICE_LOCKED. */
+export function handleUpdateInvoice(request: Request, deps: FinanceDeps, id: string): Promise<Response> {
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
-    const actor = await requireFinanceActor(request, deps, "EDIT");
-    const recordId = parseId(id);
-    const body = await readJson(request, updateInvoiceSchema);
-    const invoice = await updateInvoice(deps, actor, recordId, toInvoicePatch(body));
-    return jsonResponse({ invoice: invoiceJson(invoice, deps.now()) });
+    const actor = await requireFinance(request, deps, "EDIT");
+    const invoiceId = parseId(id);
+    const patch = toInvoicePatch(await readJson(request, updateInvoiceSchema));
+    return jsonResponse({ invoice: invoiceJson(await updateInvoice(deps, actor, invoiceId, patch), deps.now()) });
   });
 }
 
-export function handleSendInvoice(request: Request, deps: InvoicesDeps, id: string): Promise<Response> {
+export function handleSendInvoice(request: Request, deps: FinanceDeps, id: string): Promise<Response> {
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
-    const actor = await requireFinanceActor(request, deps, "EDIT");
-    const invoice = await sendInvoice(deps, actor, parseId(id));
-    return jsonResponse({ invoice: invoiceJson(invoice, deps.now()) });
+    const actor = await requireFinance(request, deps, "EDIT");
+    return jsonResponse({ invoice: invoiceJson(await sendInvoice(deps, actor, parseId(id)), deps.now()) });
   });
 }
 
-/** Voiding is a destructive step, so it needs FINANCE DELETE, not just EDIT. */
-export function handleVoidInvoice(request: Request, deps: InvoicesDeps, id: string): Promise<Response> {
+/** Voiding takes the FINANCE DELETE permission and a reason; it is refused while an active payment exists. */
+export function handleVoidInvoice(request: Request, deps: FinanceDeps, id: string): Promise<Response> {
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
-    const actor = await requireFinanceActor(request, deps, "DELETE");
-    const recordId = parseId(id);
+    const actor = await requireFinance(request, deps, "DELETE");
+    const invoiceId = parseId(id);
     const body = await readJson(request, voidSchema);
-    const invoice = await voidInvoice(deps, actor, recordId, body.reason);
-    return jsonResponse({ invoice: invoiceJson(invoice, deps.now()) });
+    return jsonResponse({ invoice: invoiceJson(await voidInvoice(deps, actor, invoiceId, body.reason), deps.now()) });
+  });
+}
+
+/** ?lang=ru|en picks the digit grouping of the amounts; anything else is uz. Labels are English on purpose. */
+function pdfLocale(request: Request): AppLocale {
+  const lang = new URL(request.url).searchParams.get("lang");
+  return lang === "ru" || lang === "en" ? lang : "uz";
+}
+
+export function handleInvoicePdf(request: Request, deps: FinanceDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireFinance(request, deps, "VIEW");
+    const invoice = await getInvoice(deps, actor.companyId, parseId(id));
+    const parties = await deps.pdfParties.load(actor.companyId, invoice.clientId);
+    if (parties === null) throw notFound();
+    const bytes = await buildInvoicePdf(
+      {
+        company: parties.company,
+        client: parties.client,
+        invoice: {
+          number: invoice.number,
+          status: invoice.status,
+          currency: invoice.currency,
+          issueDate: invoice.issueDate,
+          dueDate: invoice.dueDate,
+          subtotalMinor: invoice.subtotalMinor,
+          taxRateBps: invoice.taxRateBps,
+          taxMinor: invoice.taxMinor,
+          totalMinor: invoice.totalMinor,
+          paidMinor: invoice.paidMinor,
+          notes: invoice.notes,
+        },
+        items: invoice.items.map((item) => ({
+          description: item.description,
+          quantity: item.quantity,
+          unitPriceMinor: item.unitPriceMinor,
+          totalMinor: item.totalMinor,
+        })),
+        locale: pdfLocale(request),
+      },
+      deps.now(),
+    );
+    const safeNumber = invoice.number.replace(/[^A-Za-z0-9-]+/g, "_");
+    return new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: {
+        "content-type": "application/pdf",
+        "content-length": String(bytes.length),
+        "content-disposition": `attachment; filename="invoice-${safeNumber}.pdf"`,
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+      },
+    });
   });
 }

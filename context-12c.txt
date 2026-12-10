@@ -1,0 +1,2584 @@
+﻿
+===== prisma\schema.prisma (1-140) =====
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── Enums ─────────────────────────
+
+enum Role {
+  OWNER
+  MANAGER
+  DISPATCHER
+  ACCOUNTANT
+  STAFF
+  DRIVER
+  SUPERADMIN
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  BLOCKED
+}
+
+enum Locale {
+  UZ
+  RU
+  EN
+}
+
+enum Currency {
+  UZS
+  USD
+  EUR
+  RUB
+}
+
+enum OrderType {
+  LOCAL
+  INTERNATIONAL
+}
+
+enum OrderStatus {
+  NEW
+  ASSIGNED
+  LOADING
+  IN_TRANSIT
+  DELIVERED
+  INVOICED
+  PAID
+  CANCELLED
+}
+
+enum DocumentType {
+  CMR
+  TTN
+  POD
+  CONTRACT
+  INVOICE
+  CUSTOMS
+  VEHICLE_REGISTRATION
+  DRIVER_LICENSE
+  INSURANCE
+  OTHER
+}
+
+enum DocumentMode {
+  WARN_ONLY
+  BLOCK_EXPIRED
+  STRICT
+}
+
+enum ExpenseCategory {
+  FUEL
+  TOLL
+  REPAIR
+  SALARY
+  CUSTOMS
+  OTHER
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  VOID
+}
+
+enum PaymentMethod {
+  CASH
+  TRANSFER
+  CARD
+  OTHER
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  EXPIRED
+}
+
+enum MaintenanceType {
+  OIL
+  TIRES
+  INSPECTION
+  REPAIR
+  OTHER
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  SMS
+  PUSH
+  TELEGRAM
+}
+
+enum PermissionArea {
+  ORDERS
+  DRIVERS
+  VEHICLES
+  CLIENTS
+  FINANCE
+  REPORTS
+  DOCUMENTS
+  INVENTORY
+  SCHEDULE
+  CARGO_BOARD
+  ROUTING
+  SETTINGS
+  USERS
+}
+
+enum PermissionAction {
+  VIEW
+  EDIT
+===== prisma\schema.prisma (990-1120) =====
+}
+
+model StockMovement {
+  id                  String            @id @default(cuid())
+  companyId           String
+  itemId              String
+  type                StockMovementType
+  quantityDelta       Int // signed: IN positive, OUT negative, ADJUSTMENT either
+  unitCostMinor       BigInt?
+  currency            Currency?
+  vehicleId           String?
+  maintenanceRecordId String?
+  note                String?
+  occurredAt          DateTime
+  createdAt           DateTime          @default(now())
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  item              InventoryItem      @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  vehicle           Vehicle?           @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  maintenanceRecord MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, itemId, occurredAt])
+  @@index([companyId, vehicleId])
+}
+
+// ───────────────────────── Plans and subscriptions ─────────────────────────
+
+model Plan {
+  id                String   @id @default(cuid())
+  code              String   @unique
+  name              String
+  maxVehicles       Int
+  maxUsers          Int?
+  trialDays         Int      @default(14)
+  monthlyPriceMinor BigInt   @default(0)
+  currency          Currency @default(UZS)
+  includesGps       Boolean  @default(false)
+  includesRouting   Boolean  @default(false)
+  includesAnalytics Boolean  @default(false)
+  includesInventory Boolean  @default(false)
+  includesApiAccess Boolean  @default(false)
+  includesTelegram  Boolean  @default(false)
+  includesSms       Boolean  @default(false)
+  sortOrder         Int      @default(0)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  subscriptions Subscription[]
+}
+
+model AddOn {
+  id                String    @id @default(cuid())
+  code              AddOnCode @unique
+  name              String
+  monthlyPriceMinor BigInt
+  currency          Currency  @default(UZS)
+  isActive          Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  subscriptionAddOns SubscriptionAddOn[]
+}
+
+model Subscription {
+  id                 String             @id @default(cuid())
+  companyId          String             @unique
+  planId             String
+  status             SubscriptionStatus @default(TRIAL) // TRIAL allows up to plan.maxVehicles
+  trialEndsAt        DateTime?
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  expiredAt          DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  company Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  plan    Plan                @relation(fields: [planId], references: [id], onDelete: Restrict)
+  addOns  SubscriptionAddOn[]
+
+  @@index([planId])
+  @@index([status, currentPeriodEnd])
+}
+
+model SubscriptionAddOn {
+  id             String    @id @default(cuid())
+  companyId      String
+  subscriptionId String
+  addOnId        String
+  activatedAt    DateTime  @default(now())
+  expiresAt      DateTime?
+
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  addOn        AddOn        @relation(fields: [addOnId], references: [id], onDelete: Restrict)
+
+  @@unique([subscriptionId, addOnId])
+  @@index([companyId])
+  @@index([addOnId])
+}
+
+// ───────────────────────── Onboarding and tours ─────────────────────────
+
+model OnboardingProgress {
+  id             String    @id @default(cuid())
+  companyId      String    @unique
+  completedSteps String[]
+  currentStep    String?
+  dismissedAt    DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model TourProgress {
+  id          String    @id @default(cuid())
+  companyId   String
+  userId      String
+  tourKey     String
+  lastStep    Int       @default(0)
+  completedAt DateTime?
+  dismissedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+
+===== src\lib\catalog.ts =====
+import type { AddOnCode, Currency } from "@prisma/client";
+
+export const PLAN_CODES = ["TRIAL", "STARTER", "BUSINESS", "ENTERPRISE"] as const;
+export type PlanCode = (typeof PLAN_CODES)[number];
+
+export interface PlanSeed {
+  code: PlanCode;
+  name: string;
+  maxVehicles: number;
+  maxUsers: number | null;
+  trialDays: number;
+  monthlyPriceMinor: bigint;
+  currency: Currency;
+  includesGps: boolean;
+  includesRouting: boolean;
+  includesAnalytics: boolean;
+  includesInventory: boolean;
+  includesApiAccess: boolean;
+  includesTelegram: boolean;
+  includesSms: boolean;
+  sortOrder: number;
+}
+
+export interface AddOnSeed {
+  code: AddOnCode;
+  name: string;
+  monthlyPriceMinor: bigint;
+  currency: Currency;
+}
+
+// Prices are development placeholders in UZS minor units (tiyin). Set real prices before launch.
+export const PLANS: readonly PlanSeed[] = [
+  {
+    code: "TRIAL",
+    name: "Sinov",
+    maxVehicles: 3,
+    maxUsers: 3,
+    trialDays: 14,
+    monthlyPriceMinor: 0n,
+    currency: "UZS",
+    includesGps: false,
+    includesRouting: false,
+    includesAnalytics: false,
+    includesInventory: false,
+    includesApiAccess: false,
+    includesTelegram: true,
+    includesSms: false,
+    sortOrder: 0,
+  },
+  {
+    code: "STARTER",
+    name: "Boshlang'ich",
+    maxVehicles: 10,
+    maxUsers: 10,
+    trialDays: 0,
+    monthlyPriceMinor: 29_000_000n,
+    currency: "UZS",
+    includesGps: false,
+    includesRouting: false,
+    includesAnalytics: false,
+    includesInventory: false,
+    includesApiAccess: false,
+    includesTelegram: true,
+    includesSms: false,
+    sortOrder: 1,
+  },
+  {
+    code: "BUSINESS",
+    name: "Biznes",
+    maxVehicles: 50,
+    maxUsers: 40,
+    trialDays: 0,
+    monthlyPriceMinor: 79_000_000n,
+    currency: "UZS",
+    includesGps: false,
+    includesRouting: false,
+    includesAnalytics: false,
+    includesInventory: true,
+    includesApiAccess: false,
+    includesTelegram: true,
+    includesSms: true,
+    sortOrder: 2,
+  },
+  {
+    code: "ENTERPRISE",
+    name: "Korxona",
+    maxVehicles: 500,
+    maxUsers: null,
+    trialDays: 0,
+    monthlyPriceMinor: 199_000_000n,
+    currency: "UZS",
+    includesGps: true,
+    includesRouting: true,
+    includesAnalytics: true,
+    includesInventory: true,
+    includesApiAccess: true,
+    includesTelegram: true,
+    includesSms: true,
+    sortOrder: 3,
+  },
+];
+
+export const ADD_ONS: readonly AddOnSeed[] = [
+  { code: "GPS", name: "GPS kuzatuv", monthlyPriceMinor: 15_000_000n, currency: "UZS" },
+  { code: "ROUTING", name: "Marshrutlash", monthlyPriceMinor: 12_000_000n, currency: "UZS" },
+  { code: "ANALYTICS", name: "Tahlil", monthlyPriceMinor: 20_000_000n, currency: "UZS" },
+  { code: "INVENTORY", name: "Ombor", monthlyPriceMinor: 10_000_000n, currency: "UZS" },
+  { code: "API_ACCESS", name: "API ulanish", monthlyPriceMinor: 25_000_000n, currency: "UZS" },
+];
+
+===== src\lib\catalog.test.ts =====
+import { AddOnCode } from "@prisma/client";
+import { describe, expect, it } from "vitest";
+import { ADD_ONS, PLANS, PLAN_CODES } from "./catalog";
+
+describe("plan catalogue", () => {
+  it("lists every plan code once, in order", () => {
+    expect(PLANS.map((plan) => plan.code)).toEqual([...PLAN_CODES]);
+  });
+
+  it("starts with a free trial plan with a small vehicle limit", () => {
+    const trial = PLANS[0];
+    expect(trial?.code).toBe("TRIAL");
+    expect(trial?.monthlyPriceMinor).toBe(0n);
+    expect(trial?.trialDays).toBeGreaterThan(0);
+    expect(trial?.maxVehicles).toBeLessThanOrEqual(5);
+  });
+
+  it("has strictly increasing vehicle limits and non-decreasing prices", () => {
+    for (let index = 1; index < PLANS.length; index += 1) {
+      const previous = PLANS[index - 1];
+      const current = PLANS[index];
+      expect(current).toBeDefined();
+      expect(previous).toBeDefined();
+      if (current === undefined || previous === undefined) continue;
+      expect(current.maxVehicles).toBeGreaterThan(previous.maxVehicles);
+      expect(current.monthlyPriceMinor >= previous.monthlyPriceMinor).toBe(true);
+      expect(current.sortOrder).toBeGreaterThan(previous.sortOrder);
+    }
+  });
+
+  it("gives only the trial plan a trial period", () => {
+    for (const plan of PLANS) {
+      if (plan.code === "TRIAL") continue;
+      expect(plan.trialDays).toBe(0);
+    }
+  });
+});
+
+describe("add-on catalogue", () => {
+  it("covers every AddOnCode exactly once", () => {
+    const codes = ADD_ONS.map((addOn) => addOn.code).sort();
+    expect(codes).toEqual(Object.values(AddOnCode).sort());
+  });
+
+  it("has positive integer prices", () => {
+    for (const addOn of ADD_ONS) {
+      expect(addOn.monthlyPriceMinor > 0n).toBe(true);
+    }
+  });
+});
+
+===== src\server\plans\handlers.ts =====
+import { requirePermission } from "@/server/auth/guards";
+import type { DomainDeps } from "@/server/domain/ports";
+import { handle, jsonResponse } from "@/server/http";
+import { getPlanUsage } from "./limits";
+
+export function handlePlanUsage(request: Request, deps: DomainDeps): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requirePermission("VEHICLES", "VIEW")(request, deps);
+    const usage = await getPlanUsage(deps.plans, ctx.companyId, deps.now());
+    const open = usage.status !== "EXPIRED";
+    return jsonResponse({
+      plan: usage.plan,
+      status: usage.status,
+      trialEndsAt: usage.trialEndsAt === null ? null : usage.trialEndsAt.toISOString(),
+      vehicles: usage.vehicles,
+      users: usage.users,
+      canAddVehicle: open && usage.vehicles.used < usage.vehicles.max,
+      canAddUser: open && (usage.users.max === null || usage.users.used < usage.users.max),
+    });
+  });
+}
+
+===== src\server\plans\limits.ts =====
+import type { PlanRepo } from "@/server/domain/ports";
+import { ApiError } from "@/server/http";
+
+export type LimitedResource = "vehicles" | "users";
+export type EffectiveStatus = "TRIAL" | "ACTIVE" | "EXPIRED";
+
+export interface PlanUsage {
+  plan: { code: string; name: string; maxVehicles: number; maxUsers: number | null };
+  status: EffectiveStatus;
+  trialEndsAt: Date | null;
+  vehicles: { used: number; max: number };
+  users: { used: number; max: number | null };
+}
+
+/** "0/5", or just the number when the plan has no limit. */
+export function usageLabel(used: number, max: number | null): string {
+  return max === null ? `${used}` : `${used}/${max}`;
+}
+
+export function limitReachedError(resource: LimitedResource, used: number, max: number, planCode: string): ApiError {
+  return new ApiError(403, "PLAN_LIMIT_REACHED", { resource, used, max, planCode, upgrade: true });
+}
+
+/** A trial whose end date has passed counts as expired even if nobody flipped the status yet. */
+export async function getPlanUsage(plans: PlanRepo, companyId: string, now: Date): Promise<PlanUsage> {
+  const subscription = await plans.subscription(companyId);
+  if (subscription === null) throw new ApiError(403, "NO_SUBSCRIPTION", { upgrade: true });
+  const [vehicles, users] = await Promise.all([plans.countActiveVehicles(companyId), plans.countSeatUsers(companyId)]);
+  const expired =
+    subscription.status === "EXPIRED" ||
+    (subscription.status === "TRIAL" && subscription.trialEndsAt !== null && subscription.trialEndsAt <= now);
+  return {
+    plan: subscription.plan,
+    status: expired ? "EXPIRED" : subscription.status,
+    trialEndsAt: subscription.trialEndsAt,
+    vehicles: { used: vehicles, max: subscription.plan.maxVehicles },
+    users: { used: users, max: subscription.plan.maxUsers },
+  };
+}
+
+export function assertWithinLimit(usage: PlanUsage, resource: LimitedResource): void {
+  if (usage.status === "EXPIRED") {
+    throw new ApiError(403, "SUBSCRIPTION_EXPIRED", { upgrade: true, planCode: usage.plan.code });
+  }
+  const { used, max } = usage[resource];
+  if (max !== null && used >= max) throw limitReachedError(resource, used, max, usage.plan.code);
+}
+
+/** Call before creating a vehicle or a user. Returns the usage so callers can reuse the limit. */
+export async function checkCanCreate(
+  plans: PlanRepo,
+  companyId: string,
+  resource: LimitedResource,
+  now: Date,
+): Promise<PlanUsage> {
+  const usage = await getPlanUsage(plans, companyId, now);
+  assertWithinLimit(usage, resource);
+  return usage;
+}
+
+===== src\server\plans\limits.test.ts =====
+import { describe, expect, it } from "vitest";
+import { createDomainWorld, DAY_MS, json } from "../../../tests/helpers/domain";
+import { assertWithinLimit, checkCanCreate, getPlanUsage, limitReachedError, usageLabel } from "./limits";
+
+async function setup() {
+  const dw = createDomainWorld();
+  const a = await dw.makeCompany("A", "+998900000001");
+  const b = await dw.makeCompany("B", "+998900000002");
+  const kind = dw.addKind(a.companyId, "TRUCK");
+  return { dw, a, b, kind };
+}
+
+describe("usage", () => {
+  it("formats 0/5 style labels", () => {
+    expect(usageLabel(0, 5)).toBe("0/5");
+    expect(usageLabel(3, null)).toBe("3");
+  });
+
+  it("counts active vehicles and pending or active users, not archived vehicles or blocked users", async () => {
+    const { dw, a, kind } = await setup();
+    dw.addVehicle(a.companyId, kind.id, "01A111AA");
+    dw.addVehicle(a.companyId, kind.id, "01A222AA");
+    dw.addVehicle(a.companyId, kind.id, "01A333AA", { isActive: false });
+    dw.world.addUser({ companyId: a.companyId, role: "STAFF", phone: "+998900000010", status: "PENDING" });
+    dw.world.addUser({ companyId: a.companyId, role: "STAFF", phone: "+998900000011", status: "BLOCKED" });
+    const usage = await getPlanUsage(dw.deps.plans, a.companyId, dw.deps.now());
+    expect(usage.vehicles).toEqual({ used: 2, max: 3 });
+    expect(usage.users).toEqual({ used: 2, max: 3 });
+    expect(usage.status).toBe("TRIAL");
+  });
+
+  it("treats a trial past its end date as expired", async () => {
+    const { dw, a } = await setup();
+    dw.setPlan(a.companyId, undefined, { trialEndsAt: new Date(dw.deps.now().getTime() - 1000) });
+    const usage = await getPlanUsage(dw.deps.plans, a.companyId, dw.deps.now());
+    expect(usage.status).toBe("EXPIRED");
+    expect(() => assertWithinLimit(usage, "vehicles")).toThrow(expect.objectContaining({ status: 403, code: "SUBSCRIPTION_EXPIRED" }));
+  });
+
+  it("reports a missing subscription", async () => {
+    const { dw, a } = await setup();
+    dw.clearSubscription(a.companyId);
+    await expect(getPlanUsage(dw.deps.plans, a.companyId, dw.deps.now())).rejects.toMatchObject({ status: 403, code: "NO_SUBSCRIPTION" });
+  });
+});
+
+describe("limits", () => {
+  it("blocks the vehicle after the plan limit with a clear upgrade error", async () => {
+    const { dw, a, kind } = await setup();
+    for (const plate of ["01A111AA", "01A222AA", "01A333AA"]) dw.addVehicle(a.companyId, kind.id, plate);
+    await expect(checkCanCreate(dw.deps.plans, a.companyId, "vehicles", dw.deps.now())).rejects.toMatchObject({
+      status: 403,
+      code: "PLAN_LIMIT_REACHED",
+      details: { resource: "vehicles", used: 3, max: 3, planCode: "TRIAL", upgrade: true },
+    });
+  });
+
+  it("blocks users at the seat limit and allows unlimited plans", async () => {
+    const { dw, a } = await setup();
+    dw.world.addUser({ companyId: a.companyId, role: "STAFF", phone: "+998900000010" });
+    dw.world.addUser({ companyId: a.companyId, role: "STAFF", phone: "+998900000011" });
+    await expect(checkCanCreate(dw.deps.plans, a.companyId, "users", dw.deps.now())).rejects.toMatchObject({ code: "PLAN_LIMIT_REACHED" });
+    dw.setPlan(a.companyId, { code: "ENTERPRISE", name: "Korxona", maxVehicles: 500, maxUsers: null }, { status: "ACTIVE", trialEndsAt: null });
+    const usage = await checkCanCreate(dw.deps.plans, a.companyId, "users", dw.deps.now());
+    expect(usage.users.max).toBeNull();
+    expect(usage.status).toBe("ACTIVE");
+  });
+
+  it("builds the error with every detail the upgrade screen needs", () => {
+    const error = limitReachedError("users", 3, 3, "TRIAL");
+    expect(error.details).toEqual({ resource: "users", used: 3, max: 3, planCode: "TRIAL", upgrade: true });
+  });
+});
+
+describe("GET /api/plans/usage", () => {
+  it("returns the usage of the caller's company only", async () => {
+    const { dw, a, b, kind } = await setup();
+    dw.addVehicle(a.companyId, kind.id, "01A111AA");
+    dw.setPlan(b.companyId, { code: "STARTER", name: "Boshlang'ich", maxVehicles: 10, maxUsers: 10 }, { status: "ACTIVE", trialEndsAt: null });
+    const forA = await json<{ vehicles: { used: number; max: number }; canAddVehicle: boolean; plan: { code: string } }>(
+      await dw.call("GET", "/api/plans/usage", { cookie: a.cookie }),
+    );
+    const forB = await json<{ vehicles: { used: number; max: number }; plan: { code: string } }>(
+      await dw.call("GET", "/api/plans/usage", { cookie: b.cookie }),
+    );
+    expect(forA).toMatchObject({ vehicles: { used: 1, max: 3 }, canAddVehicle: true, plan: { code: "TRIAL" } });
+    expect(forB).toMatchObject({ vehicles: { used: 0, max: 10 }, plan: { code: "STARTER" } });
+  });
+
+  it("turns canAddVehicle off when full or expired", async () => {
+    const { dw, a, kind } = await setup();
+    for (const plate of ["01A111AA", "01A222AA", "01A333AA"]) dw.addVehicle(a.companyId, kind.id, plate);
+    const full = await json<{ canAddVehicle: boolean }>(await dw.call("GET", "/api/plans/usage", { cookie: a.cookie }));
+    expect(full.canAddVehicle).toBe(false);
+    dw.setPlan(a.companyId, undefined, { status: "EXPIRED" });
+    const expired = await json<{ status: string; canAddVehicle: boolean }>(await dw.call("GET", "/api/plans/usage", { cookie: a.cookie }));
+    expect(expired).toMatchObject({ status: "EXPIRED", canAddVehicle: false });
+  });
+
+  it("needs VEHICLES VIEW and a session", async () => {
+    const { dw, a } = await setup();
+    const driver = await dw.login(a.companyId, "DRIVER", "+998900000012");
+    expect((await dw.call("GET", "/api/plans/usage", { cookie: driver.cookie })).status).toBe(403);
+    expect((await dw.call("GET", "/api/plans/usage")).status).toBe(401);
+    dw.clearSubscription(a.companyId);
+    expect((await dw.call("GET", "/api/plans/usage", { cookie: a.cookie })).status).toBe(403);
+  });
+
+  it("uses the clock of the deps (trial end is exclusive)", async () => {
+    const { dw, a } = await setup();
+    dw.world.clock.value += 14 * DAY_MS;
+    // Soat surilgach eski sessiya muddati tugagan bo'lishi mumkin, shuning uchun yangi sessiya ochamiz.
+    const owner = await dw.login(a.companyId, "OWNER", "+998900000020");
+    const res = await dw.call("GET", "/api/plans/usage", { cookie: owner.cookie });
+    const body = await json<{ status: string }>(res);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.status).toBe("EXPIRED");
+  });
+});
+
+===== src\server\gps\addon-gate.ts =====
+import type { AddOnCode, PrismaClient } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+
+export type SubscriptionReader = Pick<PrismaClient, "subscription">;
+
+/** Temporary gate until Part 12. Reads only the subscription and its add-ons. */
+export async function hasAddOn(
+  companyId: string,
+  code: AddOnCode,
+  db: SubscriptionReader = prisma,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const subscription = await db.subscription.findUnique({
+    where: { companyId },
+    select: {
+      status: true,
+      trialEndsAt: true,
+      addOns: {
+        where: { companyId, addOn: { code }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  });
+  if (subscription === null || subscription.status === "EXPIRED") return false;
+  if (subscription.status === "TRIAL" && subscription.trialEndsAt !== null && subscription.trialEndsAt <= now) {
+    return false;
+  }
+  return subscription.addOns.length > 0;
+}
+
+===== src\server\gps\addon-gate.test.ts =====
+import { describe, expect, it, vi } from "vitest";
+import { hasAddOn, type SubscriptionReader } from "./addon-gate";
+
+const now = new Date("2026-12-04T06:00:00.000Z");
+
+function reader(value: unknown) {
+  const findUnique = vi.fn(async () => value);
+  return { db: { subscription: { findUnique } } as unknown as SubscriptionReader, findUnique };
+}
+
+const active = { status: "ACTIVE", trialEndsAt: null, addOns: [{ id: "x" }] };
+
+describe("hasAddOn", () => {
+  it("is true for an active subscription with the add-on, scoped by company", async () => {
+    const { db, findUnique } = reader(active);
+    expect(await hasAddOn("company-a", "GPS", db, now)).toBe(true);
+    expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { companyId: "company-a" } }));
+  });
+
+  it.each([
+    ["no subscription", null],
+    ["no add-on", { ...active, addOns: [] }],
+    ["expired subscription", { ...active, status: "EXPIRED" }],
+    ["ended trial", { ...active, status: "TRIAL", trialEndsAt: new Date("2026-12-01T00:00:00.000Z") }],
+  ])("is false with %s", async (_name, value) => {
+    expect(await hasAddOn("company-a", "GPS", reader(value).db, now)).toBe(false);
+  });
+});
+
+===== src\server\reports\addon-gate.ts =====
+import type { PrismaClient } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+
+export type SubscriptionReader = Pick<PrismaClient, "subscription">;
+
+/** Temporary gate until Part 12. Reads only the subscription and its ANALYTICS add-on. */
+export async function hasAnalyticsAddOn(
+  companyId: string,
+  db: SubscriptionReader = prisma,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const subscription = await db.subscription.findUnique({
+    where: { companyId },
+    select: {
+      status: true,
+      trialEndsAt: true,
+      addOns: {
+        where: { companyId, addOn: { code: "ANALYTICS" }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  });
+  if (subscription === null || subscription.status === "EXPIRED") return false;
+  if (subscription.status === "TRIAL" && subscription.trialEndsAt !== null && subscription.trialEndsAt <= now) {
+    return false;
+  }
+  return subscription.addOns.length > 0;
+}
+
+===== src\server\reports\addon-gate.test.ts =====
+import { describe, expect, it, vi } from "vitest";
+import { hasAnalyticsAddOn, type SubscriptionReader } from "./addon-gate";
+
+const now = new Date("2026-12-09T04:00:00.000Z");
+
+function reader(value: unknown) {
+  const findUnique = vi.fn(async () => value);
+  return { db: { subscription: { findUnique } } as unknown as SubscriptionReader, findUnique };
+}
+
+const active = { status: "ACTIVE", trialEndsAt: null, addOns: [{ id: "x" }] };
+
+describe("hasAnalyticsAddOn", () => {
+  it("is true for an active subscription with the add-on, scoped by company and add-on code", async () => {
+    const { db, findUnique } = reader(active);
+    expect(await hasAnalyticsAddOn("company-a", db, now)).toBe(true);
+    const args = JSON.stringify(findUnique.mock.calls[0]);
+    expect(args).toContain('"where":{"companyId":"company-a"}');
+    expect(args).toContain('"code":"ANALYTICS"');
+  });
+
+  it.each([
+    ["no subscription", null],
+    ["no add-on", { ...active, addOns: [] }],
+    ["expired subscription", { ...active, status: "EXPIRED" }],
+    ["ended trial", { ...active, status: "TRIAL", trialEndsAt: new Date("2026-12-01T00:00:00.000Z") }],
+  ])("is false with %s", async (_name, value) => {
+    expect(await hasAnalyticsAddOn("company-a", reader(value).db, now)).toBe(false);
+  });
+});
+
+===== src\server\reports\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { createPrismaCurrencyRepo } from "@/server/currency/prisma-repos";
+import { getDeps } from "@/server/deps";
+import { hasAnalyticsAddOn } from "./addon-gate";
+import type { ReportsDeps } from "./ports";
+import { createPrismaReportsRepo } from "./prisma-repos";
+
+let cached: ReportsDeps | undefined;
+
+/** Built from the app-level deps because the view currency preference needs their key-value store. */
+export function getReportsDeps(): ReportsDeps {
+  if (cached !== undefined) return cached;
+  const base = getDeps();
+  cached = {
+    sessions: base.sessions,
+    users: base.users,
+    engine: base.engine,
+    now: base.now,
+    kv: base.kv,
+    repo: createPrismaReportsRepo(prisma),
+    rates: createPrismaCurrencyRepo(prisma),
+    hasAnalytics: (companyId) => hasAnalyticsAddOn(companyId),
+  };
+  return cached;
+}
+
+===== src\server\routing\optimize.ts =====
+import { ApiError } from "@/server/http";
+import { isValidPoint, type GeoPoint, type RoutingProvider } from "./provider";
+
+export const MAX_STOPS = 25;
+
+export interface Stop {
+  id: string;
+  point: GeoPoint;
+}
+
+export interface OptimizeInput {
+  start: Stop;
+  stops: readonly Stop[];
+}
+
+export interface OptimizedLeg {
+  fromId: string;
+  toId: string;
+  distanceMeters: number;
+}
+
+export interface OptimizedRoute {
+  /** Stop ids in visiting order, without the start. */
+  order: string[];
+  legs: OptimizedLeg[];
+  totalMeters: number;
+}
+
+export interface OptimizeDeps {
+  readonly provider: RoutingProvider;
+  /** True when the company has the ROUTING add-on. */
+  hasRouting(companyId: string): Promise<boolean>;
+}
+
+function assertInput({ start, stops }: OptimizeInput): void {
+  if (stops.length === 0) throw new ApiError(400, "NO_STOPS");
+  if (stops.length > MAX_STOPS) throw new ApiError(400, "TOO_MANY_STOPS", { max: MAX_STOPS });
+  const all = [start, ...stops];
+  if (new Set(all.map((stop) => stop.id)).size !== all.length) throw new ApiError(400, "DUPLICATE_STOP");
+  if (!all.every((stop) => isValidPoint(stop.point))) throw new ApiError(400, "INVALID_POINT");
+}
+
+/**
+ * Nearest neighbour: from the current point, always drive to the closest unvisited stop.
+ * Equal distances keep the input order. The route does not return to the start.
+ * This is a quick heuristic, not a guaranteed shortest route.
+ */
+export async function optimizeRoute(
+  deps: OptimizeDeps,
+  companyId: string,
+  input: OptimizeInput,
+): Promise<OptimizedRoute> {
+  if (!(await deps.hasRouting(companyId))) {
+    throw new ApiError(403, "ADDON_REQUIRED", { addOn: "ROUTING" });
+  }
+  assertInput(input);
+
+  const remaining = [...input.stops];
+  const visited: Stop[] = [];
+  let current = input.start;
+  while (remaining.length > 0) {
+    const distances = await Promise.all(
+      remaining.map((stop) => deps.provider.distanceMeters(current.point, stop.point)),
+    );
+    const nearest = distances.indexOf(Math.min(...distances));
+    const [next] = remaining.splice(nearest, 1);
+    if (next === undefined) throw new Error("routing provider returned an unusable distance");
+    visited.push(next);
+    current = next;
+  }
+
+  const measured = await deps.provider.route([input.start, ...visited].map((stop) => stop.point));
+  let previous = input.start;
+  const legs = visited.map((stop, index) => {
+    const distanceMeters = measured.legs[index]?.distanceMeters;
+    if (distanceMeters === undefined) throw new Error("routing provider returned too few legs");
+    const leg = { fromId: previous.id, toId: stop.id, distanceMeters };
+    previous = stop;
+    return leg;
+  });
+
+  return { order: visited.map((stop) => stop.id), legs, totalMeters: measured.totalMeters };
+}
+
+===== src\server\domain\ports.ts =====
+import type {
+  Client,
+  Currency,
+  DocumentType,
+  InvoiceStatus,
+  OrderStatus,
+  OrderType,
+  SubscriptionStatus,
+  VehicleKind,
+} from "@prisma/client";
+import type { GuardDeps } from "@/server/auth/guards";
+
+export type ActiveFilter = "active" | "archived" | "all";
+export interface ListQuery {
+  q: string | null;
+  status: ActiveFilter;
+  limit: number;
+  offset: number;
+}
+export interface Page<T> {
+  items: T[];
+  total: number;
+}
+export type DeleteResult = "deleted" | "not_found" | "in_use";
+
+// Every method takes companyId first and only ever touches that company's rows.
+
+// ───── Clients ─────
+export type ClientRecord = Client;
+export type ClientInput = Omit<Client, "id" | "companyId" | "createdAt" | "updatedAt">;
+
+/** One invoice with the sum of its non-voided payments, already in the invoice currency. */
+export interface InvoiceDebtRow {
+  clientId: string;
+  currency: Currency;
+  status: InvoiceStatus;
+  totalMinor: bigint;
+  paidMinor: bigint;
+}
+
+export interface OrderSummary {
+  id: string;
+  number: string;
+  type: OrderType;
+  status: OrderStatus;
+  originCity: string;
+  destinationCity: string;
+  priceMinor: bigint;
+  currency: Currency;
+  plannedPickupAt: Date;
+}
+
+export interface ClientRepo {
+  list(companyId: string, query: ListQuery): Promise<Page<ClientRecord>>;
+  findById(companyId: string, id: string): Promise<ClientRecord | null>;
+  create(companyId: string, input: ClientInput): Promise<ClientRecord>;
+  update(companyId: string, id: string, patch: Partial<ClientInput>): Promise<ClientRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+  invoiceRows(companyId: string, clientIds: readonly string[]): Promise<InvoiceDebtRow[]>;
+  recentOrders(companyId: string, clientId: string, limit: number): Promise<Page<OrderSummary>>;
+}
+
+// ───── Vehicle kinds ─────
+export type VehicleKindRecord = VehicleKind;
+export interface VehicleKindInput {
+  code: string;
+  name: string;
+  nameRu: string | null;
+  nameEn: string | null;
+  sortOrder: number;
+  isActive: boolean;
+}
+export interface VehicleKindRepo {
+  list(companyId: string, status: ActiveFilter): Promise<VehicleKindRecord[]>;
+  findById(companyId: string, id: string): Promise<VehicleKindRecord | null>;
+  create(companyId: string, input: VehicleKindInput): Promise<VehicleKindRecord>;
+  update(companyId: string, id: string, patch: Partial<Omit<VehicleKindInput, "code">>): Promise<VehicleKindRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+}
+
+// ───── Vehicles ─────
+export interface KindSummary {
+  id: string;
+  code: string;
+  name: string;
+  nameRu: string | null;
+  nameEn: string | null;
+}
+export interface VehicleInput {
+  kindId: string;
+  plate: string;
+  make: string | null;
+  model: string | null;
+  year: number | null;
+  vin: string | null;
+  capacityKg: number;
+  capacityVolumeM3: number | null;
+  odometerKm: number;
+  gpsDeviceId: string | null;
+  isActive: boolean;
+  notes: string | null;
+}
+export interface VehicleRecord extends VehicleInput {
+  id: string;
+  companyId: string;
+  kind: KindSummary;
+}
+export interface VehicleListQuery extends ListQuery {
+  kindId: string | null;
+}
+export type VehicleCreateResult = { ok: true; vehicle: VehicleRecord } | { ok: false; used: number };
+export interface VehicleRepo {
+  list(companyId: string, query: VehicleListQuery): Promise<Page<VehicleRecord>>;
+  findById(companyId: string, id: string): Promise<VehicleRecord | null>;
+  /** Counts and inserts in one transaction under a company lock, so parallel requests cannot overshoot the limit. */
+  createWithinLimit(companyId: string, input: VehicleInput, maxActive: number | null): Promise<VehicleCreateResult>;
+  update(companyId: string, id: string, patch: Partial<VehicleInput>): Promise<VehicleRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+}
+
+// ───── Drivers ─────
+export interface LinkedUser {
+  id: string;
+  fullName: string;
+  phone: string | null;
+}
+export interface DriverInput {
+  fullName: string;
+  phone: string;
+  licenseNumber: string | null;
+  licenseExpiresAt: Date | null;
+  hireDate: Date | null;
+  userId: string | null;
+  isActive: boolean;
+  notes: string | null;
+}
+export interface DriverRecord extends DriverInput {
+  id: string;
+  companyId: string;
+  user: LinkedUser | null;
+}
+export interface DriverRepo {
+  list(companyId: string, query: ListQuery): Promise<Page<DriverRecord>>;
+  findById(companyId: string, id: string): Promise<DriverRecord | null>;
+  findByUserId(companyId: string, userId: string): Promise<DriverRecord | null>;
+  create(companyId: string, input: DriverInput): Promise<DriverRecord>;
+  update(companyId: string, id: string, patch: Partial<DriverInput>): Promise<DriverRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+  /** Users with role DRIVER (pending or active) that have no driver profile yet. */
+  listLinkableUsers(companyId: string): Promise<LinkedUser[]>;
+}
+
+// ───── Documents ─────
+export type DocumentOwner = "vehicle" | "driver";
+export interface ExpiringDocument {
+  id: string;
+  type: DocumentType;
+  title: string;
+  expiresAt: Date;
+  vehicleId: string | null;
+  driverId: string | null;
+  clientId: string | null;
+  orderId: string | null;
+}
+export interface DocumentRepo {
+  earliestExpiryByOwner(companyId: string, owner: DocumentOwner, ids: readonly string[]): Promise<Map<string, Date>>;
+  warnDays(companyId: string): Promise<number>;
+  /** Documents (not deleted) whose expiry is on or before `until`, including already expired ones. */
+  listExpiring(companyId: string, until: Date): Promise<ExpiringDocument[]>;
+}
+
+// ───── Plans ─────
+export interface SubscriptionRecord {
+  status: SubscriptionStatus;
+  trialEndsAt: Date | null;
+  currentPeriodEnd: Date;
+  plan: { code: string; name: string; maxVehicles: number; maxUsers: number | null };
+}
+export interface PlanRepo {
+  subscription(companyId: string): Promise<SubscriptionRecord | null>;
+  countActiveVehicles(companyId: string): Promise<number>;
+  /** Pending and active users: an open invitation holds a seat. */
+  countSeatUsers(companyId: string): Promise<number>;
+}
+
+export interface DomainDeps extends GuardDeps {
+  readonly appUrl: string;
+  readonly now: () => Date;
+  readonly clients: ClientRepo;
+  readonly vehicleKinds: VehicleKindRepo;
+  readonly vehicles: VehicleRepo;
+  readonly drivers: DriverRepo;
+  readonly documents: DocumentRepo;
+  readonly plans: PlanRepo;
+}
+
+===== src\server\domain\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { getDeps } from "@/server/deps";
+import type { DomainDeps } from "./ports";
+import { createDomainRepos } from "./prisma-repos";
+
+let cached: DomainDeps | undefined;
+
+/** Reuses the sessions, users and permission engine of the auth composition root. */
+export function getDomainDeps(): DomainDeps {
+  if (cached !== undefined) return cached;
+  const auth = getDeps();
+  cached = {
+    sessions: auth.sessions,
+    users: auth.users,
+    engine: auth.engine,
+    now: auth.now,
+    get appUrl() {
+      return auth.appUrl;
+    },
+    ...createDomainRepos(prisma),
+  };
+  return cached;
+}
+
+===== src\server\auth\guards.ts =====
+import type { PermissionAction, PermissionArea, Role } from "@prisma/client";
+import { ApiError } from "@/server/http";
+import type { PermissionEngine } from "@/server/permissions/engine";
+import type { UserRecord, UserRepo } from "@/server/ports";
+import { readSessionToken, type SessionStore } from "./session";
+
+export interface GuardDeps {
+  readonly sessions: SessionStore;
+  readonly users: UserRepo;
+  readonly engine: PermissionEngine;
+}
+
+export interface CompanyContext {
+  readonly user: UserRecord;
+  readonly companyId: string;
+}
+
+export interface AuthContext {
+  readonly userId: string;
+  readonly role: Role;
+  readonly companyId: string;
+}
+
+/** 401 without a valid session; the user row is reloaded every time, so a blocked user loses access at once. */
+export async function requireUser(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<UserRecord> {
+  const token = readSessionToken(request);
+  if (token === null) throw new ApiError(401, "UNAUTHENTICATED");
+  const session = await deps.sessions.read(token);
+  if (session === null) throw new ApiError(401, "UNAUTHENTICATED");
+  const user = await deps.users.findById(session.userId);
+  if (user === null || user.status === "PENDING") throw new ApiError(401, "UNAUTHENTICATED");
+  if (user.status === "BLOCKED") {
+    await deps.sessions.destroy(token);
+    throw new ApiError(403, "USER_BLOCKED");
+  }
+  return user;
+}
+
+/** The company always comes from the user row behind the session, never from the request. */
+export async function requireCompany(
+  request: Request,
+  deps: Pick<GuardDeps, "sessions" | "users">,
+): Promise<CompanyContext> {
+  const user = await requireUser(request, deps);
+  if (user.companyId === null) throw new ApiError(403, "NO_COMPANY");
+  return { user, companyId: user.companyId };
+}
+
+/** Usage: `const ctx = await requirePermission("USERS", "EDIT")(request, deps);` */
+export function requirePermission(
+  area: PermissionArea,
+  action: PermissionAction,
+): (request: Request, deps: GuardDeps) => Promise<AuthContext> {
+  return async (request, deps) => {
+    const { user, companyId } = await requireCompany(request, deps);
+    if (!(await deps.engine.can(companyId, user.role, area, action))) throw new ApiError(403, "FORBIDDEN");
+    return { userId: user.id, role: user.role, companyId };
+  };
+}
+
+/** Only the company OWNER, regardless of the matrix (used for editing the matrix itself). */
+export async function requireOwner(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<AuthContext> {
+  const { user, companyId } = await requireCompany(request, deps);
+  if (user.role !== "OWNER") throw new ApiError(403, "FORBIDDEN");
+  return { userId: user.id, role: user.role, companyId };
+}
+
+===== src\lib\auth-paths.ts =====
+export const SESSION_COOKIE = "tms_session";
+export const SIGNUP_COOKIE = "tms_signup";
+export const DEFAULT_AFTER_LOGIN_PATH = "/dashboard";
+
+export const PROTECTED_PREFIXES: readonly string[] = [
+  "/dashboard",
+  "/orders",
+  "/cargo-board",
+  "/schedule",
+  "/clients",
+  "/vehicles",
+  "/drivers",
+  "/documents",
+  "/invoices",
+  "/payments",
+  "/expenses",
+  "/payroll",
+  "/fuel",
+  "/maintenance",
+  "/inventory",
+  "/reports",
+  "/calculator",
+  "/routing",
+  "/tracking",
+  "/map",
+  "/driver",
+  "/notifications",
+  "/onboarding",
+  "/settings",
+  "/superadmin",
+];
+
+export function isProtectedPath(pathname: string): boolean {
+  return PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
+/** Only same-site relative paths are accepted as a post-login target (blocks open redirects). */
+export function safeNextPath(value: string | null | undefined): string {
+  if (value === null || value === undefined) return DEFAULT_AFTER_LOGIN_PATH;
+  if (value.length > 300 || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+    return DEFAULT_AFTER_LOGIN_PATH;
+  }
+  if (value === "/api" || value.startsWith("/api/")) return DEFAULT_AFTER_LOGIN_PATH;
+  if ([...value].some((char) => char.charCodeAt(0) < 32)) return DEFAULT_AFTER_LOGIN_PATH;
+  return value;
+}
+
+===== src\server\ports.ts =====
+import type { PermissionAction, PermissionArea, Role, UserStatus } from "@prisma/client";
+import type { AppLocale } from "@/lib/i18n/locales";
+import type { SessionStore } from "@/server/auth/session";
+import type { SmsProvider } from "@/server/auth/sms-provider";
+import type { EmailProvider } from "@/server/email/provider";
+import type { KeyValueStore } from "@/server/kv";
+import type { PermissionEngine } from "@/server/permissions/engine";
+
+export type AuditJson = string | number | boolean | AuditJson[] | { [key: string]: AuditJson };
+
+export interface AuditEntry {
+  companyId: string | null;
+  actorId: string | null;
+  actorRole: Role | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  before?: AuditJson;
+  after?: AuditJson;
+  ip: string | null;
+  userAgent: string | null;
+}
+
+export interface UserRecord {
+  id: string;
+  companyId: string | null;
+  role: Role;
+  status: UserStatus;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  locale: AppLocale;
+  inviteExpiresAt: Date | null;
+}
+
+export interface NewInvite {
+  companyId: string;
+  role: Role;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  via: "PHONE" | "EMAIL";
+  tokenHash: string | null;
+  expiresAt: Date;
+  invitedById: string;
+}
+
+export interface RefreshInvite {
+  role: Role;
+  fullName: string;
+  tokenHash: string | null;
+  expiresAt: Date;
+  invitedById: string;
+}
+
+export interface UserRepo {
+  findById(id: string): Promise<UserRecord | null>;
+  findByPhone(phone: string): Promise<UserRecord | null>;
+  findByEmail(email: string): Promise<UserRecord | null>;
+  findByInviteTokenHash(tokenHash: string): Promise<UserRecord | null>;
+  listByCompany(companyId: string): Promise<UserRecord[]>;
+  createInvite(input: NewInvite): Promise<UserRecord>;
+  /** Scoped: only a PENDING user of this company can be refreshed. */
+  refreshInvite(companyId: string, userId: string, input: RefreshInvite): Promise<UserRecord>;
+  /** Activates a pending user, optionally binding a verified phone, and stamps the login time. */
+  completeLogin(userId: string, options: { phone?: string; now: Date }): Promise<UserRecord>;
+  setLocale(userId: string, locale: AppLocale): Promise<void>;
+}
+
+export interface CreateCompanyInput {
+  companyName: string;
+  fullName: string;
+  phone: string;
+  locale: AppLocale;
+  now: Date;
+}
+
+export interface CreatedCompany {
+  company: { id: string; name: string };
+  user: UserRecord;
+}
+
+export interface CompanyRepo {
+  /** Creates the company, its OWNER and all trial defaults in one transaction. */
+  createWithOwner(input: CreateCompanyInput): Promise<CreatedCompany>;
+  findById(companyId: string): Promise<{ id: string; name: string; baseCurrency: string } | null>;
+}
+
+export interface PermissionCell {
+  role: Role;
+  area: PermissionArea;
+  action: PermissionAction;
+  allowed: boolean;
+}
+
+export interface PermissionRepo {
+  listByCompany(companyId: string): Promise<PermissionCell[]>;
+  /** Applies the changes and writes the audit entry in the same transaction. */
+  applyChanges(companyId: string, changes: readonly PermissionCell[], audit: AuditEntry): Promise<void>;
+}
+
+export interface AuditRepo {
+  write(entry: AuditEntry): Promise<void>;
+}
+
+export interface AppDeps {
+  readonly kv: KeyValueStore;
+  readonly users: UserRepo;
+  readonly companies: CompanyRepo;
+  readonly permissions: PermissionRepo;
+  readonly audit: AuditRepo;
+  readonly sessions: SessionStore;
+  readonly engine: PermissionEngine;
+  readonly sms: SmsProvider;
+  readonly email: EmailProvider;
+  readonly secret: string;
+  readonly appUrl: string;
+  readonly isProduction: boolean;
+  readonly now: () => Date;
+}
+
+===== src\server\http.ts =====
+import { ZodError, z } from "zod";
+import { normalizePhone } from "@/lib/phone";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details: Readonly<Record<string, unknown>>;
+
+  constructor(status: number, code: string, details: Record<string, unknown> = {}) {
+    super(code);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export function jsonResponse(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...headers,
+    },
+  });
+}
+
+export function errorResponse(error: unknown): Response {
+  if (error instanceof ApiError) {
+    const retryAfter = error.details.retryAfterSeconds;
+    return jsonResponse(
+      { error: { code: error.code, ...error.details } },
+      error.status,
+      typeof retryAfter === "number" ? { "retry-after": String(retryAfter) } : {},
+    );
+  }
+  if (error instanceof ZodError) {
+    return jsonResponse(
+      {
+        error: {
+          code: "VALIDATION_FAILED",
+          issues: error.issues.map((issue) => ({ path: issue.path.map(String).join("."), message: issue.message })),
+        },
+      },
+      400,
+    );
+  }
+  console.error("[api] unexpected error:", error instanceof Error ? error.message : "unknown");
+  return jsonResponse({ error: { code: "INTERNAL" } }, 500);
+}
+
+export async function handle(action: () => Promise<Response>): Promise<Response> {
+  try {
+    return await action();
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+const MAX_BODY_CHARS = 65_536;
+
+export async function readJson<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().startsWith("application/json")) {
+    throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE");
+  }
+  const text = await request.text();
+  if (text.length > MAX_BODY_CHARS) throw new ApiError(413, "BODY_TOO_LARGE");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ApiError(400, "INVALID_JSON");
+  }
+  return schema.parse(raw);
+}
+
+/** Uses the first X-Forwarded-For hop, so the app must run behind a proxy that sets it. */
+export function getClientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  const first = forwarded?.split(",")[0]?.trim();
+  if (first !== undefined && first !== "") return first;
+  const real = request.headers.get("x-real-ip")?.trim();
+  return real !== undefined && real !== "" ? real : "unknown";
+}
+
+export function getRequestMeta(request: Request): { ip: string | null; userAgent: string | null } {
+  const ip = getClientIp(request);
+  return { ip: ip === "unknown" ? null : ip, userAgent: request.headers.get("user-agent") };
+}
+
+/** Browsers always send Origin on cross-site POST/PUT; reject when it is not our own origin. */
+export function assertSameOrigin(request: Request, appUrl: string): void {
+  if (request.method === "GET" || request.method === "HEAD") return;
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== new URL(appUrl).origin) {
+    throw new ApiError(403, "BAD_ORIGIN");
+  }
+}
+
+export function zEnum<T extends string>(values: readonly T[]): z.ZodType<T> {
+  return z.custom<T>((value) => typeof value === "string" && (values as readonly string[]).includes(value), {
+    message: "INVALID_ENUM",
+  });
+}
+
+/** Accepts any +998 format and outputs E.164. */
+export const phoneField = z
+  .string()
+  .max(32)
+  .refine((value) => normalizePhone(value) !== null, { message: "INVALID_PHONE" })
+  .transform((value) => normalizePhone(value) ?? "");
+
+===== tests\helpers\domain.ts =====
+import type { Currency, InvoiceStatus, OrderStatus, OrderType, Role, SubscriptionStatus } from "@prisma/client";
+import { normalizePlate } from "@/lib/plate";
+import { handleCreateClient, handleDeleteClient, handleGetClient, handleListClients, handleUpdateClient } from "@/server/clients/handlers";
+import type {
+  ActiveFilter,
+  ClientRecord,
+  DeleteResult,
+  DocumentOwner,
+  DomainDeps,
+  DriverRecord,
+  InvoiceDebtRow,
+  KindSummary,
+  ListQuery,
+  OrderSummary,
+  Page,
+  SubscriptionRecord,
+  VehicleKindRecord,
+  VehicleRecord,
+} from "@/server/domain/ports";
+import {
+  handleCreateDriver,
+  handleDeleteDriver,
+  handleGetDriver,
+  handleLinkableUsers,
+  handleListDrivers,
+  handleUpdateDriver,
+} from "@/server/drivers/handlers";
+import { ApiError, jsonResponse } from "@/server/http";
+import { handlePlanUsage } from "@/server/plans/handlers";
+import {
+  handleCreateVehicleKind,
+  handleDeleteVehicleKind,
+  handleListVehicleKinds,
+  handleUpdateVehicleKind,
+} from "@/server/vehicle-kinds/handlers";
+import { handleCreateVehicle, handleDeleteVehicle, handleGetVehicle, handleListVehicles, handleUpdateVehicle } from "@/server/vehicles/handlers";
+import { createTestWorld, jsonRequest, type RequestOptions, type TestWorld } from "./memory";
+
+export const DAY_MS = 86_400_000;
+export const TRIAL_PLAN = { code: "TRIAL", name: "Sinov", maxVehicles: 3, maxUsers: 3 };
+
+export async function json<T>(response: Response): Promise<T> {
+  return (await response.json()) as T;
+}
+
+interface StoredDocument {
+  id: string;
+  companyId: string;
+  vehicleId: string | null;
+  driverId: string | null;
+  clientId: string | null;
+  orderId: string | null;
+  title: string;
+  expiresAt: Date | null;
+  deletedAt: Date | null;
+}
+
+export interface DomainWorld {
+  world: TestWorld;
+  deps: DomainDeps;
+  call(method: string, path: string, options?: RequestOptions): Promise<Response>;
+  makeCompany(name: string, phone: string): Promise<{ companyId: string; ownerId: string; cookie: string }>;
+  login(companyId: string, role: Role, phone: string): Promise<{ userId: string; cookie: string }>;
+  setPlan(companyId: string, plan?: SubscriptionRecord["plan"], options?: { status?: SubscriptionStatus; trialEndsAt?: Date | null }): void;
+  clearSubscription(companyId: string): void;
+  markInUse(id: string): void;
+  addClient(companyId: string, name: string, overrides?: Partial<ClientRecord>): ClientRecord;
+  addKind(companyId: string, code: string, overrides?: Partial<VehicleKindRecord>): VehicleKindRecord;
+  addVehicle(companyId: string, kindId: string, plate: string, overrides?: Partial<VehicleRecord>): VehicleRecord;
+  addDriver(companyId: string, fullName: string, phone: string, overrides?: Partial<DriverRecord>): DriverRecord;
+  addInvoice(companyId: string, clientId: string, row: { currency: Currency; status: InvoiceStatus; totalMinor: bigint; paidMinor: bigint }): void;
+  addOrder(companyId: string, clientId: string, number: string): void;
+  addDocument(companyId: string, input: { vehicleId?: string; driverId?: string; title?: string; expiresAt: Date | null; deletedAt?: Date | null }): void;
+}
+
+const matches = (q: string | null, ...fields: Array<string | null>): boolean =>
+  q === null || fields.some((field) => field !== null && field.toLowerCase().includes(q.toLowerCase()));
+const activeOk = (status: ActiveFilter, isActive: boolean): boolean => status === "all" || (status === "active") === isActive;
+const pageOf = <T>(rows: T[], query: ListQuery): Page<T> => ({ items: rows.slice(query.offset, query.offset + query.limit), total: rows.length });
+const definedOnly = <T extends object>(patch: T): Partial<T> =>
+  Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) as Partial<T>;
+
+function own<T extends { companyId: string }>(map: Map<string, T>, companyId: string, id: string): T | null {
+  const row = map.get(id);
+  return row !== undefined && row.companyId === companyId ? row : null;
+}
+
+export function createDomainWorld(): DomainWorld {
+  const world = createTestWorld();
+  const now = world.deps.now;
+  let seq = 0;
+  const nextId = (prefix: string): string => {
+    seq += 1;
+    return `${prefix}_d${seq}`;
+  };
+  const inUse = new Set<string>();
+  const warnDays = new Map<string, number>();
+  const subscriptions = new Map<string, SubscriptionRecord>();
+  const clients = new Map<string, ClientRecord>();
+  const kinds = new Map<string, VehicleKindRecord>();
+  const vehicles = new Map<string, VehicleRecord>();
+  const drivers = new Map<string, DriverRecord>();
+  const invoices: Array<InvoiceDebtRow & { companyId: string }> = [];
+  const orders: Array<OrderSummary & { companyId: string; clientId: string }> = [];
+  const documents: StoredDocument[] = [];
+
+  const remove = <T extends { companyId: string }>(map: Map<string, T>, companyId: string, id: string): DeleteResult => {
+    if (own(map, companyId, id) === null) return "not_found";
+    if (inUse.has(id)) return "in_use";
+    map.delete(id);
+    return "deleted";
+  };
+  const kindSummary = (kindId: string): KindSummary => {
+    const kind = kinds.get(kindId);
+    if (kind === undefined) throw new Error(`unknown kind ${kindId}`);
+    return { id: kind.id, code: kind.code, name: kind.name, nameRu: kind.nameRu, nameEn: kind.nameEn };
+  };
+  const linkedUser = (userId: string | null): DriverRecord["user"] => {
+    const user = userId === null ? undefined : world.users.get(userId);
+    return user === undefined ? null : { id: user.id, fullName: user.fullName, phone: user.phone };
+  };
+  const companyVehicles = (companyId: string): VehicleRecord[] => [...vehicles.values()].filter((v) => v.companyId === companyId);
+  const companyDrivers = (companyId: string): DriverRecord[] => [...drivers.values()].filter((d) => d.companyId === companyId);
+
+  function assertVehicleUnique(companyId: string, plate: string | undefined, gps: string | null | undefined, selfId: string | null): void {
+    const others = companyVehicles(companyId).filter((v) => v.id !== selfId);
+    if (plate !== undefined && others.some((v) => v.plate === plate)) throw new ApiError(409, "PLATE_IN_USE");
+    if (gps !== undefined && gps !== null && others.some((v) => v.gpsDeviceId === gps)) throw new ApiError(409, "GPS_DEVICE_IN_USE");
+  }
+  function assertDriverUnique(companyId: string, phone: string | undefined, userId: string | null | undefined, selfId: string | null): void {
+    const others = companyDrivers(companyId).filter((d) => d.id !== selfId);
+    if (phone !== undefined && others.some((d) => d.phone === phone)) throw new ApiError(409, "PHONE_IN_USE");
+    if (userId !== undefined && userId !== null && others.some((d) => d.userId === userId)) throw new ApiError(409, "USER_ALREADY_LINKED");
+  }
+
+  const deps: DomainDeps = {
+    sessions: world.deps.sessions,
+    users: world.deps.users,
+    engine: world.deps.engine,
+    appUrl: world.deps.appUrl,
+    now,
+    clients: {
+      async list(companyId, query) {
+        const rows = [...clients.values()]
+          .filter((c) => c.companyId === companyId && activeOk(query.status, c.isActive) && matches(query.q, c.name, c.legalName, c.tin, c.phone, c.contactPerson))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        return pageOf(rows.map((c) => ({ ...c })), query);
+      },
+      async findById(companyId, id) {
+        const row = own(clients, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async create(companyId, input) {
+        if (input.tin !== null && [...clients.values()].some((c) => c.companyId === companyId && c.tin === input.tin)) {
+          throw new ApiError(409, "TIN_IN_USE");
+        }
+        const record: ClientRecord = { ...input, id: nextId("client"), companyId, createdAt: now(), updatedAt: now() };
+        clients.set(record.id, record);
+        return { ...record };
+      },
+      async update(companyId, id, patch) {
+        const row = own(clients, companyId, id);
+        if (row === null) return null;
+        if (patch.tin !== undefined && patch.tin !== null && [...clients.values()].some((c) => c.id !== id && c.companyId === companyId && c.tin === patch.tin)) {
+          throw new ApiError(409, "TIN_IN_USE");
+        }
+        Object.assign(row, definedOnly(patch));
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        return remove(clients, companyId, id);
+      },
+      async invoiceRows(companyId, ids) {
+        return invoices.filter((i) => i.companyId === companyId && ids.includes(i.clientId)).map(({ companyId: _ignored, ...row }) => row);
+      },
+      async recentOrders(companyId, clientId, limit) {
+        const rows = orders.filter((o) => o.companyId === companyId && o.clientId === clientId).reverse();
+        return { items: rows.slice(0, limit).map(({ companyId: _a, clientId: _b, ...order }) => order), total: rows.length };
+      },
+    },
+    vehicleKinds: {
+      async list(companyId, status) {
+        return [...kinds.values()]
+          .filter((k) => k.companyId === companyId && activeOk(status, k.isActive))
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+          .map((k) => ({ ...k }));
+      },
+      async findById(companyId, id) {
+        const row = own(kinds, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async create(companyId, input) {
+        if ([...kinds.values()].some((k) => k.companyId === companyId && k.code === input.code)) throw new ApiError(409, "CODE_IN_USE");
+        const record: VehicleKindRecord = { ...input, id: nextId("kind"), companyId, createdAt: now(), updatedAt: now() };
+        kinds.set(record.id, record);
+        return { ...record };
+      },
+      async update(companyId, id, patch) {
+        const row = own(kinds, companyId, id);
+        if (row === null) return null;
+        Object.assign(row, definedOnly(patch));
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        const row = own(kinds, companyId, id);
+        if (row !== null && [...vehicles.values()].some((v) => v.kindId === id)) return "in_use";
+        return remove(kinds, companyId, id);
+      },
+    },
+    vehicles: {
+      async list(companyId, query) {
+        const rows = companyVehicles(companyId)
+          .filter(
+            (v) =>
+              activeOk(query.status, v.isActive) &&
+              (query.kindId === null || v.kindId === query.kindId) &&
+              (query.q === null ||
+                (normalizePlate(query.q) !== "" && v.plate.includes(normalizePlate(query.q))) ||
+                matches(query.q, v.make, v.model, v.gpsDeviceId, v.vin)),
+          )
+          .sort((a, b) => a.plate.localeCompare(b.plate));
+        return pageOf(rows.map((v) => ({ ...v })), query);
+      },
+      async findById(companyId, id) {
+        const row = own(vehicles, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async createWithinLimit(companyId, input, maxActive) {
+        const used = companyVehicles(companyId).filter((v) => v.isActive).length;
+        if (maxActive !== null && input.isActive && used >= maxActive) return { ok: false, used };
+        assertVehicleUnique(companyId, input.plate, input.gpsDeviceId, null);
+        const record: VehicleRecord = { ...input, id: nextId("vehicle"), companyId, kind: kindSummary(input.kindId) };
+        vehicles.set(record.id, record);
+        return { ok: true, vehicle: { ...record } };
+      },
+      async update(companyId, id, patch) {
+        const row = own(vehicles, companyId, id);
+        if (row === null) return null;
+        assertVehicleUnique(companyId, patch.plate, patch.gpsDeviceId, id);
+        Object.assign(row, definedOnly(patch));
+        if (patch.kindId !== undefined) row.kind = kindSummary(patch.kindId);
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        return remove(vehicles, companyId, id);
+      },
+    },
+    drivers: {
+      async list(companyId, query) {
+        const rows = companyDrivers(companyId)
+          .filter((d) => activeOk(query.status, d.isActive) && matches(query.q, d.fullName, d.phone, d.licenseNumber))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName));
+        return pageOf(rows.map((d) => ({ ...d })), query);
+      },
+      async findById(companyId, id) {
+        const row = own(drivers, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async findByUserId(companyId, userId) {
+        const row = companyDrivers(companyId).find((d) => d.userId === userId);
+        return row === undefined ? null : { ...row };
+      },
+      async create(companyId, input) {
+        assertDriverUnique(companyId, input.phone, input.userId, null);
+        const record: DriverRecord = { ...input, id: nextId("driver"), companyId, user: linkedUser(input.userId) };
+        drivers.set(record.id, record);
+        return { ...record };
+      },
+      async update(companyId, id, patch) {
+        const row = own(drivers, companyId, id);
+        if (row === null) return null;
+        assertDriverUnique(companyId, patch.phone, patch.userId, id);
+        Object.assign(row, definedOnly(patch));
+        if (patch.userId !== undefined) row.user = linkedUser(patch.userId);
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        return remove(drivers, companyId, id);
+      },
+      async listLinkableUsers(companyId) {
+        const linked = new Set(companyDrivers(companyId).map((d) => d.userId));
+        return [...world.users.values()]
+          .filter((u) => u.companyId === companyId && u.role === "DRIVER" && u.status !== "BLOCKED" && !linked.has(u.id))
+          .map((u) => ({ id: u.id, fullName: u.fullName, phone: u.phone }));
+      },
+    },
+    documents: {
+      async earliestExpiryByOwner(companyId, owner: DocumentOwner, ids) {
+        const result = new Map<string, Date>();
+        for (const doc of documents) {
+          const ownerId = owner === "vehicle" ? doc.vehicleId : doc.driverId;
+          if (doc.companyId !== companyId || doc.deletedAt !== null || doc.expiresAt === null || ownerId === null || !ids.includes(ownerId)) continue;
+          const current = result.get(ownerId);
+          if (current === undefined || doc.expiresAt < current) result.set(ownerId, doc.expiresAt);
+        }
+        return result;
+      },
+      async warnDays(companyId) {
+        return warnDays.get(companyId) ?? 30;
+      },
+      async listExpiring(companyId, until) {
+        return documents
+          .flatMap((doc) =>
+            doc.companyId === companyId && doc.deletedAt === null && doc.expiresAt !== null && doc.expiresAt <= until
+              ? [{ id: doc.id, type: "OTHER" as const, title: doc.title, expiresAt: doc.expiresAt, vehicleId: doc.vehicleId, driverId: doc.driverId, clientId: doc.clientId, orderId: doc.orderId }]
+              : [],
+          )
+          .sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime());
+      },
+    },
+    plans: {
+      async subscription(companyId) {
+        return subscriptions.get(companyId) ?? null;
+      },
+      async countActiveVehicles(companyId) {
+        return companyVehicles(companyId).filter((v) => v.isActive).length;
+      },
+      async countSeatUsers(companyId) {
+        return [...world.users.values()].filter((u) => u.companyId === companyId && (u.status === "ACTIVE" || u.status === "PENDING")).length;
+      },
+    },
+  };
+
+  const dispatch = (
+    handlers: {
+      list: (r: Request, d: DomainDeps) => Promise<Response>;
+      create: (r: Request, d: DomainDeps) => Promise<Response>;
+      get?: (r: Request, d: DomainDeps, id: string) => Promise<Response>;
+      update: (r: Request, d: DomainDeps, id: string) => Promise<Response>;
+      remove: (r: Request, d: DomainDeps, id: string) => Promise<Response>;
+    },
+    method: string,
+    request: Request,
+    id: string | undefined,
+  ): Promise<Response> => {
+    if (id === undefined) return method === "GET" ? handlers.list(request, deps) : handlers.create(request, deps);
+    if (method === "GET" && handlers.get !== undefined) return handlers.get(request, deps, id);
+    if (method === "PATCH") return handlers.update(request, deps, id);
+    if (method === "DELETE") return handlers.remove(request, deps, id);
+    return Promise.resolve(jsonResponse({ error: { code: "METHOD_NOT_ALLOWED" } }, 405));
+  };
+
+  const setPlan: DomainWorld["setPlan"] = (companyId, plan = TRIAL_PLAN, options = {}) => {
+    const trialEndsAt = options.trialEndsAt === undefined ? new Date(now().getTime() + 14 * DAY_MS) : options.trialEndsAt;
+    subscriptions.set(companyId, {
+      status: options.status ?? "TRIAL",
+      trialEndsAt,
+      currentPeriodEnd: new Date(now().getTime() + 14 * DAY_MS),
+      plan,
+    });
+  };
+
+  return {
+    world,
+    deps,
+    async call(method, path, options = {}) {
+      const request = jsonRequest(method, path, options);
+      const [, , resource, id] = new URL(request.url).pathname.split("/");
+      const verb = method.toUpperCase();
+      switch (resource) {
+        case "clients":
+          return dispatch({ list: handleListClients, create: handleCreateClient, get: handleGetClient, update: handleUpdateClient, remove: handleDeleteClient }, verb, request, id);
+        case "vehicles":
+          return dispatch({ list: handleListVehicles, create: handleCreateVehicle, get: handleGetVehicle, update: handleUpdateVehicle, remove: handleDeleteVehicle }, verb, request, id);
+        case "vehicle-kinds":
+          return dispatch({ list: handleListVehicleKinds, create: handleCreateVehicleKind, update: handleUpdateVehicleKind, remove: handleDeleteVehicleKind }, verb, request, id);
+        case "drivers":
+          if (id === "linkable-users") return handleLinkableUsers(request, deps);
+          return dispatch({ list: handleListDrivers, create: handleCreateDriver, get: handleGetDriver, update: handleUpdateDriver, remove: handleDeleteDriver }, verb, request, id);
+        case "plans":
+          return handlePlanUsage(request, deps);
+        default:
+          throw new Error(`no route for ${path}`);
+      }
+    },
+    async makeCompany(name, phone) {
+      const { companyId, ownerId } = world.addCompany(name, phone);
+      setPlan(companyId);
+      return { companyId, ownerId, cookie: await world.cookieFor(ownerId) };
+    },
+    async login(companyId, role, phone) {
+      const user = world.addUser({ companyId, role, phone });
+      return { userId: user.id, cookie: await world.cookieFor(user.id) };
+    },
+    setPlan,
+    clearSubscription: (companyId) => {
+      subscriptions.delete(companyId);
+    },
+    markInUse: (id) => {
+      inUse.add(id);
+    },
+    addClient(companyId, name, overrides = {}) {
+      const record: ClientRecord = {
+        id: nextId("client"), companyId, name, legalName: null, tin: null, contactPerson: null, phone: null, email: null,
+        address: null, city: null, country: "UZ", notes: null, isActive: true, createdAt: now(), updatedAt: now(), ...overrides,
+      };
+      clients.set(record.id, record);
+      return record;
+    },
+    addKind(companyId, code, overrides = {}) {
+      const record: VehicleKindRecord = {
+        id: nextId("kind"), companyId, code, name: code, nameRu: null, nameEn: null, sortOrder: 1, isActive: true,
+        createdAt: now(), updatedAt: now(), ...overrides,
+      };
+      kinds.set(record.id, record);
+      return record;
+    },
+    addVehicle(companyId, kindId, plate, overrides = {}) {
+      const record: VehicleRecord = {
+        id: nextId("vehicle"), companyId, kindId, kind: kindSummary(kindId), plate, make: null, model: null, year: null, vin: null,
+        capacityKg: 10_000, capacityVolumeM3: null, odometerKm: 0, gpsDeviceId: null, isActive: true, notes: null, ...overrides,
+      };
+      vehicles.set(record.id, record);
+      return record;
+    },
+    addDriver(companyId, fullName, phone, overrides = {}) {
+      const record: DriverRecord = {
+        id: nextId("driver"), companyId, fullName, phone, licenseNumber: null, licenseExpiresAt: null, hireDate: null,
+        userId: null, isActive: true, notes: null, user: null, ...overrides,
+      };
+      drivers.set(record.id, record);
+      return record;
+    },
+    addInvoice(companyId, clientId, row) {
+      invoices.push({ companyId, clientId, ...row });
+    },
+    addOrder(companyId, clientId, number) {
+      const type: OrderType = "LOCAL";
+      const status: OrderStatus = "NEW";
+      orders.push({
+        companyId, clientId, id: nextId("order"), number, type, status, originCity: "Toshkent", destinationCity: "Samarqand",
+        priceMinor: 1_500_000n, currency: "UZS", plannedPickupAt: now(),
+      });
+    },
+    addDocument(companyId, input) {
+      documents.push({
+        id: nextId("doc"), companyId, vehicleId: input.vehicleId ?? null, driverId: input.driverId ?? null, clientId: null, orderId: null,
+        title: input.title ?? "Document", expiresAt: input.expiresAt, deletedAt: input.deletedAt ?? null,
+      });
+    },
+  };
+}
+
+===== tests\helpers\memory.ts =====
+import type { Role, UserStatus } from "@prisma/client";
+import { SESSION_COOKIE } from "@/lib/auth-paths";
+import { buildDefaultPermissionRows } from "@/lib/defaults";
+import { createSessionStore } from "@/server/auth/session";
+import type { EmailMessage } from "@/server/email/provider";
+import { ApiError } from "@/server/http";
+import { createMemoryKv } from "@/server/kv";
+import { createPermissionEngine } from "@/server/permissions/engine";
+import type { AppDeps, AuditEntry, PermissionCell, UserRecord } from "@/server/ports";
+
+export const APP_URL = "http://localhost:3000";
+export const TEST_SECRET = "test-secret-for-hmac-0123456789-abcdef";
+
+export type StoredUser = UserRecord & { inviteTokenHash: string | null };
+
+export interface TestWorld {
+  readonly deps: AppDeps;
+  readonly clock: { value: number };
+  readonly users: Map<string, StoredUser>;
+  readonly permissionCells: Map<string, PermissionCell[]>;
+  readonly auditLog: AuditEntry[];
+  readonly smsOutbox: Array<{ phone: string; code: string }>;
+  readonly smsState: { fail: boolean };
+  readonly emailOutbox: EmailMessage[];
+  readonly provisioned: Array<{ companyId: string; ownerId: string; name: string }>;
+  addCompany(name: string, ownerPhone: string): { companyId: string; ownerId: string };
+  addUser(input: {
+    companyId: string | null;
+    role: Role;
+    phone: string | null;
+    email?: string | null;
+    status?: UserStatus;
+    fullName?: string;
+  }): UserRecord;
+  cookieFor(userId: string): Promise<string>;
+  lastCode(phone: string): string;
+}
+
+function toRecord(user: StoredUser): UserRecord {
+  return {
+    id: user.id,
+    companyId: user.companyId,
+    role: user.role,
+    status: user.status,
+    fullName: user.fullName,
+    phone: user.phone,
+    email: user.email,
+    locale: user.locale,
+    inviteExpiresAt: user.inviteExpiresAt,
+  };
+}
+
+export function createTestWorld(): TestWorld {
+  const clock = { value: Date.UTC(2026, 10, 25, 12, 0, 0) };
+  const now = (): Date => new Date(clock.value);
+  const kv = createMemoryKv(() => clock.value);
+  const users = new Map<string, StoredUser>();
+  const companyNames = new Map<string, string>();
+  const permissionCells = new Map<string, PermissionCell[]>();
+  const auditLog: AuditEntry[] = [];
+  const smsOutbox: Array<{ phone: string; code: string }> = [];
+  const smsState = { fail: false };
+  const emailOutbox: EmailMessage[] = [];
+  const provisioned: Array<{ companyId: string; ownerId: string; name: string }> = [];
+  let counter = 0;
+  const nextId = (prefix: string): string => {
+    counter += 1;
+    return `${prefix}_${counter}`;
+  };
+
+  const requireUser = (id: string): StoredUser => {
+    const user = users.get(id);
+    if (user === undefined) throw new ApiError(404, "NOT_FOUND");
+    return user;
+  };
+  const findWhere = (predicate: (user: StoredUser) => boolean): UserRecord | null => {
+    for (const user of users.values()) if (predicate(user)) return toRecord(user);
+    return null;
+  };
+
+  const userRepo: AppDeps["users"] = {
+    async findById(id) {
+      const user = users.get(id);
+      return user === undefined ? null : toRecord(user);
+    },
+    async findByPhone(phone) {
+      return findWhere((user) => user.phone === phone);
+    },
+    async findByEmail(email) {
+      return findWhere((user) => user.email === email);
+    },
+    async findByInviteTokenHash(tokenHash) {
+      return findWhere((user) => user.inviteTokenHash === tokenHash);
+    },
+    async listByCompany(companyId) {
+      return [...users.values()].filter((user) => user.companyId === companyId).map(toRecord);
+    },
+    async createInvite(input) {
+      for (const user of users.values()) {
+        if (input.phone !== null && user.phone === input.phone) throw new ApiError(409, "PHONE_IN_USE");
+        if (input.email !== null && user.email === input.email) throw new ApiError(409, "EMAIL_IN_USE");
+      }
+      const stored: StoredUser = {
+        id: nextId("user"),
+        companyId: input.companyId,
+        role: input.role,
+        status: "PENDING",
+        fullName: input.fullName,
+        phone: input.phone,
+        email: input.email,
+        locale: "uz",
+        inviteExpiresAt: input.expiresAt,
+        inviteTokenHash: input.tokenHash,
+      };
+      users.set(stored.id, stored);
+      return toRecord(stored);
+    },
+    async refreshInvite(companyId, userId, input) {
+      const user = users.get(userId);
+      if (user === undefined || user.companyId !== companyId || user.status !== "PENDING") {
+        throw new ApiError(409, "INVITE_NOT_REFRESHABLE");
+      }
+      user.role = input.role;
+      user.fullName = input.fullName;
+      user.inviteTokenHash = input.tokenHash;
+      user.inviteExpiresAt = input.expiresAt;
+      return toRecord(user);
+    },
+    async completeLogin(userId, options) {
+      const user = requireUser(userId);
+      if (user.status === "BLOCKED") throw new ApiError(403, "USER_BLOCKED");
+      user.status = "ACTIVE";
+      user.inviteTokenHash = null;
+      user.inviteExpiresAt = null;
+      if (options.phone !== undefined) user.phone = options.phone;
+      return toRecord(user);
+    },
+    async setLocale(userId, locale) {
+      requireUser(userId).locale = locale;
+    },
+  };
+
+  const permissionRepo: AppDeps["permissions"] = {
+    async listByCompany(companyId) {
+      return (permissionCells.get(companyId) ?? []).map((cell) => ({ ...cell }));
+    },
+    async applyChanges(companyId, changes, audit) {
+      const cells = permissionCells.get(companyId) ?? [];
+      for (const change of changes) {
+        const cell = cells.find((c) => c.role === change.role && c.area === change.area && c.action === change.action);
+        if (cell === undefined) cells.push({ ...change });
+        else cell.allowed = change.allowed;
+      }
+      permissionCells.set(companyId, cells);
+      auditLog.push(audit);
+    },
+  };
+
+  const companyRepo: AppDeps["companies"] = {
+    async createWithOwner(input) {
+      for (const user of users.values()) if (user.phone === input.phone) throw new ApiError(409, "PHONE_IN_USE");
+      const companyId = nextId("company");
+      const ownerId = nextId("user");
+      companyNames.set(companyId, input.companyName);
+      permissionCells.set(
+        companyId,
+        buildDefaultPermissionRows(companyId).map(({ role, area, action, allowed }) => ({ role, area, action, allowed })),
+      );
+      const stored: StoredUser = {
+        id: ownerId,
+        companyId,
+        role: "OWNER",
+        status: "ACTIVE",
+        fullName: input.fullName,
+        phone: input.phone,
+        email: null,
+        locale: input.locale,
+        inviteExpiresAt: null,
+        inviteTokenHash: null,
+      };
+      users.set(ownerId, stored);
+      provisioned.push({ companyId, ownerId, name: input.companyName });
+      return { company: { id: companyId, name: input.companyName }, user: toRecord(stored) };
+    },
+    async findById(companyId) {
+      const name = companyNames.get(companyId);
+      return name === undefined ? null : { id: companyId, name, baseCurrency: "UZS" };
+    },
+  };
+
+  const sessions = createSessionStore({ kv, now });
+  const deps: AppDeps = {
+    kv,
+    users: userRepo,
+    companies: companyRepo,
+    permissions: permissionRepo,
+    audit: {
+      async write(entry) {
+        auditLog.push(entry);
+      },
+    },
+    sessions,
+    engine: createPermissionEngine({ kv, repo: permissionRepo }),
+    sms: {
+      name: "stub",
+      async sendOtp(phone, code) {
+        if (smsState.fail) return { ok: false, reason: "TEST_FAILURE" };
+        smsOutbox.push({ phone, code });
+        return { ok: true };
+      },
+    },
+    email: {
+      name: "stub",
+      async send(message) {
+        emailOutbox.push(message);
+        return { ok: true };
+      },
+    },
+    secret: TEST_SECRET,
+    appUrl: APP_URL,
+    isProduction: false,
+    now,
+  };
+
+  return {
+    deps,
+    clock,
+    users,
+    permissionCells,
+    auditLog,
+    smsOutbox,
+    smsState,
+    emailOutbox,
+    provisioned,
+    addCompany(name, ownerPhone) {
+      const companyId = nextId("company");
+      companyNames.set(companyId, name);
+      permissionCells.set(
+        companyId,
+        buildDefaultPermissionRows(companyId).map(({ role, area, action, allowed }) => ({ role, area, action, allowed })),
+      );
+      const owner = this.addUser({ companyId, role: "OWNER", phone: ownerPhone, fullName: `${name} owner` });
+      return { companyId, ownerId: owner.id };
+    },
+    addUser(input) {
+      const stored: StoredUser = {
+        id: nextId("user"),
+        companyId: input.companyId,
+        role: input.role,
+        status: input.status ?? "ACTIVE",
+        fullName: input.fullName ?? `${input.role} user`,
+        phone: input.phone,
+        email: input.email ?? null,
+        locale: "uz",
+        inviteExpiresAt: null,
+        inviteTokenHash: null,
+      };
+      users.set(stored.id, stored);
+      return toRecord(stored);
+    },
+    async cookieFor(userId) {
+      const { token } = await sessions.create(userId);
+      return `${SESSION_COOKIE}=${token}`;
+    },
+    lastCode(phone) {
+      const sent = [...smsOutbox].reverse().find((entry) => entry.phone === phone);
+      if (sent === undefined) throw new Error(`no SMS sent to ${phone}`);
+      return sent.code;
+    },
+  };
+}
+
+export interface RequestOptions {
+  body?: unknown;
+  cookie?: string;
+  ip?: string;
+  origin?: string | null;
+  contentType?: string;
+}
+
+export function jsonRequest(method: string, path: string, options: RequestOptions = {}): Request {
+  const headers = new Headers();
+  if (options.body !== undefined) headers.set("content-type", options.contentType ?? "application/json");
+  if (options.cookie !== undefined) headers.set("cookie", options.cookie);
+  if (options.ip !== undefined) headers.set("x-forwarded-for", options.ip);
+  if (method !== "GET" && options.origin !== null) headers.set("origin", options.origin ?? APP_URL);
+  return new Request(`${APP_URL}${path}`, {
+    method,
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+}
+
+export async function bodyOf(response: Response): Promise<Record<string, unknown>> {
+  return (await response.json()) as Record<string, unknown>;
+}
+
+export function cookieFromResponse(response: Response, name: string): string | null {
+  for (const header of response.headers.getSetCookie()) {
+    if (header.startsWith(`${name}=`)) {
+      const pair = header.split(";")[0] ?? "";
+      return pair.slice(name.length + 1) === "" ? null : pair;
+    }
+  }
+  return null;
+}
+
+===== prisma\seed.ts =====
+import { NotificationChannel, PrismaClient } from "@prisma/client";
+import { ADD_ONS, PLANS } from "../src/lib/catalog";
+import {
+  CARGO_CATEGORIES,
+  DEFAULT_DOCUMENT_POLICY,
+  DEFAULT_NOTIFICATION_CHANNELS,
+  DEMO_COMPANY,
+  DEMO_COMPANY_ID,
+  DEMO_EXCHANGE_RATES,
+  DEMO_USERS,
+  VEHICLE_KINDS,
+  buildDefaultCargoRules,
+  buildDefaultPermissionRows,
+} from "../src/lib/defaults";
+import { parseRate } from "../src/lib/money";
+
+const prisma = new PrismaClient();
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function requireId(ids: ReadonlyMap<string, string>, code: string): string {
+  const id = ids.get(code);
+  if (id === undefined) {
+    throw new Error(`Seed error: missing id for code ${code}`);
+  }
+  return id;
+}
+
+async function seedCatalog(): Promise<{ trialPlanId: string; trialDays: number }> {
+  let trialPlanId: string | null = null;
+  let trialDays = 0;
+
+  // Insert-only (update: {}) so re-running the seed never overwrites prices edited later.
+  for (const plan of PLANS) {
+    const row = await prisma.plan.upsert({
+      where: { code: plan.code },
+      update: {},
+      create: plan,
+    });
+    if (plan.code === "TRIAL") {
+      trialPlanId = row.id;
+      trialDays = plan.trialDays;
+    }
+  }
+
+  for (const addOn of ADD_ONS) {
+    await prisma.addOn.upsert({
+      where: { code: addOn.code },
+      update: {},
+      create: addOn,
+    });
+  }
+
+  if (trialPlanId === null) {
+    throw new Error("Seed error: the TRIAL plan is missing from the catalogue");
+  }
+  return { trialPlanId, trialDays };
+}
+
+async function seedDemoCompany(trial: { trialPlanId: string; trialDays: number }): Promise<void> {
+  const companyId = DEMO_COMPANY_ID;
+
+  await prisma.company.upsert({
+    where: { id: companyId },
+    update: {},
+    create: {
+      id: companyId,
+      name: DEMO_COMPANY.name,
+      legalName: DEMO_COMPANY.legalName,
+      city: DEMO_COMPANY.city,
+      address: DEMO_COMPANY.address,
+      baseCurrency: "UZS",
+      defaultLocale: "UZ",
+      timezone: "Asia/Tashkent",
+    },
+  });
+
+  // Users (passwordHash stays null: credentials are issued by the auth part).
+  const userIds = new Map<string, string>();
+  for (const demo of DEMO_USERS) {
+    const user = await prisma.user.upsert({
+      where: { phone: demo.phone },
+      update: {},
+      create: {
+        companyId: demo.companyScoped ? companyId : null,
+        role: demo.role,
+        status: "ACTIVE",
+        fullName: demo.fullName,
+        phone: demo.phone,
+        email: demo.email,
+        locale: "UZ",
+      },
+    });
+    userIds.set(demo.key, user.id);
+
+    if (demo.driverProfile) {
+      await prisma.driver.upsert({
+        where: { companyId_phone: { companyId, phone: demo.phone } },
+        update: {},
+        create: {
+          companyId,
+          userId: user.id,
+          fullName: demo.fullName,
+          phone: demo.phone,
+        },
+      });
+    }
+  }
+
+  // Permission matrix (never overwrites rows an owner already customised).
+  const permissions = await prisma.rolePermission.createMany({
+    data: buildDefaultPermissionRows(companyId),
+    skipDuplicates: true,
+  });
+
+  // Vehicle kinds
+  const kindIds = new Map<string, string>();
+  for (const kind of VEHICLE_KINDS) {
+    const row = await prisma.vehicleKind.upsert({
+      where: { companyId_code: { companyId, code: kind.code } },
+      update: {},
+      create: {
+        companyId,
+        code: kind.code,
+        name: kind.name,
+        nameRu: kind.nameRu,
+        nameEn: kind.nameEn,
+        sortOrder: kind.sortOrder,
+      },
+    });
+    kindIds.set(kind.code, row.id);
+  }
+
+  // Cargo categories
+  const categoryIds = new Map<string, string>();
+  for (const category of CARGO_CATEGORIES) {
+    const row = await prisma.cargoCategory.upsert({
+      where: { companyId_code: { companyId, code: category.code } },
+      update: {},
+      create: {
+        companyId,
+        code: category.code,
+        name: category.name,
+        nameRu: category.nameRu,
+        nameEn: category.nameEn,
+        isUnrestricted: category.isUnrestricted,
+        sortOrder: category.sortOrder,
+      },
+    });
+    categoryIds.set(category.code, row.id);
+  }
+
+  // Cargo / vehicle compatibility rules
+  const rules = await prisma.cargoVehicleRule.createMany({
+    data: buildDefaultCargoRules().map((rule) => ({
+      companyId,
+      cargoCategoryId: requireId(categoryIds, rule.categoryCode),
+      vehicleKindId: requireId(kindIds, rule.kindCode),
+      allowed: rule.allowed,
+    })),
+    skipDuplicates: true,
+  });
+
+  // Document policy
+  await prisma.documentPolicy.upsert({
+    where: { companyId },
+    update: {},
+    create: {
+      companyId,
+      mode: DEFAULT_DOCUMENT_POLICY.mode,
+      warnDaysBeforeExpiry: DEFAULT_DOCUMENT_POLICY.warnDaysBeforeExpiry,
+      requiredTypes: [...DEFAULT_DOCUMENT_POLICY.requiredTypes],
+    },
+  });
+
+  // Onboarding
+  await prisma.onboardingProgress.upsert({
+    where: { companyId },
+    update: {},
+    create: { companyId, completedSteps: [], currentStep: "company_profile" },
+  });
+
+  // Subscription: free trial
+  const now = new Date();
+  const trialEnd = new Date(now.getTime() + trial.trialDays * DAY_MS);
+  await prisma.subscription.upsert({
+    where: { companyId },
+    update: {},
+    create: {
+      companyId,
+      planId: trial.trialPlanId,
+      status: "TRIAL",
+      trialEndsAt: trialEnd,
+      currentPeriodStart: now,
+      currentPeriodEnd: trialEnd,
+    },
+  });
+
+  // Notification preferences
+  const preferenceRows = [...userIds.entries()]
+    .filter(([key]) => key !== "superadmin")
+    .flatMap(([, userId]) =>
+      Object.values(NotificationChannel).map((channel) => ({
+        companyId,
+        userId,
+        channel,
+        enabled: DEFAULT_NOTIFICATION_CHANNELS[channel],
+      })),
+    );
+  const preferences = await prisma.notificationPreference.createMany({
+    data: preferenceRows,
+    skipDuplicates: true,
+  });
+
+  // Exchange rates + history (only when the rate does not exist yet)
+  const ownerId = requireId(userIds, "owner");
+  let ratesCreated = 0;
+  for (const entry of DEMO_EXCHANGE_RATES) {
+    const existing = await prisma.exchangeRate.findUnique({
+      where: { companyId_currency: { companyId, currency: entry.currency } },
+    });
+    if (existing !== null) continue;
+
+    const rateScaled = parseRate(entry.rate);
+    await prisma.exchangeRate.create({
+      data: { companyId, currency: entry.currency, rateScaled, updatedById: ownerId },
+    });
+    await prisma.exchangeRateHistory.create({
+      data: {
+        companyId,
+        currency: entry.currency,
+        oldRateScaled: null,
+        newRateScaled: rateScaled,
+        reason: "seed",
+        changedById: ownerId,
+      },
+    });
+    ratesCreated += 1;
+  }
+
+  console.log(
+    [
+      `Seeded company ${DEMO_COMPANY.name} (${companyId})`,
+      `  users: ${DEMO_USERS.length} (existing rows are kept)`,
+      `  permission rows created: ${permissions.count}`,
+      `  cargo rules created: ${rules.count}`,
+      `  notification preferences created: ${preferences.count}`,
+      `  exchange rates created: ${ratesCreated}`,
+    ].join("\n"),
+  );
+}
+
+async function main(): Promise<void> {
+  const trial = await seedCatalog();
+  await seedDemoCompany(trial);
+}
+
+main()
+  .catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });
+
+===== package.json =====
+{
+  "name": "yolnoma-tms",
+  "version": "0.2.0",
+  "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run test:e2e && npm run build",
+    "postinstall": "prisma generate",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "prisma db seed",
+    "db:reset": "prisma migrate reset",
+    "db:studio": "prisma studio"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.16.0",
+    "exceljs": "^4.4.0",
+    "ioredis": "^5.6.0",
+    "next": "^16.0.0",
+    "pdf-lib": "^1.17.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "socket.io": "^4.8.1",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "eslint": "^9.0.0",
+    "eslint-config-next": "^16.0.0",
+    "prisma": "^6.16.0",
+    "socket.io-client": "^4.8.4",
+    "tailwindcss": "^4.1.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}
+
+===== gate/plan usages =====
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\settings\notifications\notification-settings.tsx:64: const existing = registration === undefined ? null : await registration.pushManager.getSubscription();
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\settings\notifications\notification-settings.tsx:115: const json = subscription.toJSON();
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\settings\notifications\notification-settings.tsx:119: body: JSON.stringify({ endpoint: subscription.endpoint, keys: json.keys }),
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\settings\notifications\notification-settings.tsx:122: await subscription.unsubscribe();
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\settings\notifications\notification-settings.tsx:134: const subscription = registration === undefined ? null : await registration.pushManager.getSubscription();
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\settings\notifications\notification-settings.tsx:139: body: JSON.stringify({ endpoint: subscription.endpoint }),
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\settings\notifications\notification-settings.tsx:141: await subscription.unsubscribe();
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\domain\prisma-repos.ts:338: prisma.subscription.findUnique({
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\gps\addon-gate.test.ts:2: import { hasAddOn, type SubscriptionReader } from "./addon-gate";
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\gps\addon-gate.ts:13: const subscription = await db.subscription.findUnique({
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\gps\addon-gate.ts:25: if (subscription === null || subscription.status === "EXPIRED") return false;
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\gps\addon-gate.ts:26: if (subscription.status === "TRIAL" && subscription.trialEndsAt !== null && subscription.trialEndsAt <= now) {
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\gps\addon-gate.ts:29: return subscription.addOns.length > 0;
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\gps\deps.ts:5: import { hasAddOn } from "./addon-gate";
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\gps\ingest-handler.ts:65: if (!(await deps.hasGps(key.companyId))) throw new ApiError(403, "ADDON_REQUIRED", { upgrade: true });
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\gps\view-handlers.ts:51: if (!(await deps.hasGps(ctx.companyId))) throw new ApiError(403, "ADDON_REQUIRED", { upgrade: true });
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\notifications\preferences.ts:32: /** Whether the user has what the channel needs (a phone number, a linked chat, a push subscription...). */
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\notifications\prisma-repo.test.ts:56: await repo.removePushSubscription("company-a", "u", subscription.endpoint);
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\notifications\prisma-repo.test.ts:82: const create = calls.find((call) => call.name === "pushSubscription.create");
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\notifications\prisma-repo.ts:67: return db.pushSubscription.findMany({
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\notifications\prisma-repo.ts:74: const existing = await db.pushSubscription.findFirst({
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\notifications\prisma-repo.ts:79: await db.pushSubscription.updateMany({
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\notifications\prisma-repo.ts:85: if ((await db.pushSubscription.count({ where: { companyId, userId } })) >= max) return "LIMIT";
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\notifications\prisma-repo.ts:87: await db.pushSubscription.create({ data: { companyId, userId, endpointHash, ...input } });
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\notifications\prisma-repo.ts:95: const result = await db.pushSubscription.deleteMany({
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\notifications\prisma-repo.ts:101: await db.pushSubscription.deleteMany({ where: { companyId, id } });
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\notifications\service.ts:103: if (result === "GONE") await deps.repo.removePushSubscriptionById(event.companyId, subscription.id);
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\plans\limits.ts:30: subscription.status === "EXPIRED" ||
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\plans\limits.ts:31: (subscription.status === "TRIAL" && subscription.trialEndsAt !== null && subscription.trialEndsAt <= now);
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\plans\limits.ts:33: plan: subscription.plan,
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\plans\limits.ts:34: status: expired ? "EXPIRED" : subscription.status,
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\plans\limits.ts:35: trialEndsAt: subscription.trialEndsAt,
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\plans\limits.ts:36: vehicles: { used: vehicles, max: subscription.plan.maxVehicles },
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\plans\limits.ts:37: users: { used: users, max: subscription.plan.maxUsers },
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\reports\addon-gate.test.ts:2: import { hasAnalyticsAddOn, type SubscriptionReader } from "./addon-gate";
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\reports\addon-gate.ts:12: const subscription = await db.subscription.findUnique({
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\reports\addon-gate.ts:24: if (subscription === null || subscription.status === "EXPIRED") return false;
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\reports\addon-gate.ts:25: if (subscription.status === "TRIAL" && subscription.trialEndsAt !== null && subscription.trialEndsAt <= now) {
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\reports\addon-gate.ts:28: return subscription.addOns.length > 0;
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\reports\deps.ts:4: import { hasAnalyticsAddOn } from "./addon-gate";
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\reports\handlers.test.ts:63: it("answers 403 ADDON_REQUIRED without the ANALYTICS add-on and 200 with it", async () => {
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\reports\handlers.test.ts:70: expect(await blocked.text()).toContain("ADDON_REQUIRED");
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\reports\handlers.ts:93: if (!(await deps.hasAnalytics(access.companyId))) throw new ApiError(403, "ADDON_REQUIRED", { upgrade: true });
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\routing\optimize.test.ts:10: hasRouting: async (companyId) => companyId === "company-a",
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\routing\optimize.test.ts:23: hasRouting: async () => false,
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\routing\optimize.test.ts:27: ).rejects.toMatchObject({ status: 403, code: "ADDON_REQUIRED" });
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\routing\optimize.test.ts:35: await expect(optimizeRoute(deps, "company-b", input)).rejects.toMatchObject({ code: "ADDON_REQUIRED" });
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\routing\optimize.ts:32: hasRouting(companyId: string): Promise<boolean>;
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\routing\optimize.ts:53: if (!(await deps.hasRouting(companyId))) {
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\routing\optimize.ts:54: throw new ApiError(403, "ADDON_REQUIRED", { addOn: "ROUTING" });
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\tracking\public-link.ts:6: import { hasAddOn } from "@/server/gps/addon-gate";
+C:\Users\Muhammadsodiq\Desktop\tms\src\server\prisma-repos.ts:180: await tx.subscription.create({

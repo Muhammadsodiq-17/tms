@@ -258,6 +258,7 @@ model Company {
   telegramLinks           TelegramLink[]
   smsLogs                 SmsLog[]
   auditLogs               AuditLog[]
+  addOnLeads              AddOnLead[]
 
   @@index([isActive])
 }
@@ -1263,4 +1264,33 @@ model AuditLog {
   @@index([companyId, createdAt])
   @@index([companyId, entityType, entityId])
   @@index([actorId])
+}
+
+enum LeadKind {
+  ADDON
+  ENTERPRISE
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  CLOSED
+}
+
+model AddOnLead {
+  id            String     @id @default(cuid())
+  companyId     String
+  kind          LeadKind
+  addOnCode     AddOnCode?
+  requestedById String
+  contactName   String
+  contactPhone  String
+  note          String?
+  status        LeadStatus @default(NEW)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, status])
 }

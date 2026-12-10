@@ -1,0 +1,447 @@
+﻿
+
+===== src\server\gps\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { getRedis } from "@/lib/redis";
+import { getOrdersDeps } from "@/server/orders/deps";
+import { publishPositions } from "@/server/realtime/bus";
+import { hasAddOn } from "./addon-gate";
+import type { GpsDeps } from "./ports";
+import { createPrismaGpsRepo } from "./prisma-repo";
+import { createRedisRateLimiter } from "./rate-limit";
+
+let cached: GpsDeps | undefined;
+
+export function getGpsDeps(): GpsDeps {
+  if (cached !== undefined) return cached;
+  const base = getOrdersDeps();
+  cached = {
+    sessions: base.sessions,
+    users: base.users,
+    engine: base.engine,
+    audit: base.audit,
+    now: base.now,
+    get appUrl() {
+      return base.appUrl;
+    },
+    repo: createPrismaGpsRepo(prisma),
+    limiter: createRedisRateLimiter(getRedis),
+    hasGps: (companyId) => hasAddOn(companyId, "GPS"),
+    publish: publishPositions,
+  };
+  return cached;
+}
+
+===== src\server\tracking\public-link.ts =====
+import type { OrderStatus, PrismaClient } from "@prisma/client";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { requirePermission, type GuardDeps } from "@/server/auth/guards";
+import { hashToken, newToken } from "@/server/auth/session";
+import { hasAddOn } from "@/server/gps/addon-gate";
+import { ApiError, assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
+import { getOrdersDeps } from "@/server/orders/deps";
+
+export interface PublicView {
+  status: OrderStatus;
+  position: { lat: number; lng: number; recordedAt: Date } | null;
+}
+
+export interface TrackingRepo {
+  /** False when the order is not in this company. */
+  createLink(
+    companyId: string,
+    input: { orderId: string; tokenHash: string; expiresAt: Date; createdById: string },
+  ): Promise<boolean>;
+  revokeLinks(companyId: string, orderId: string, now: Date): Promise<number>;
+  view(tokenHash: string, now: Date): Promise<PublicView | null>;
+}
+
+export interface TrackingDeps extends GuardDeps {
+  readonly appUrl: string;
+  readonly now: () => Date;
+  readonly links: TrackingRepo;
+}
+
+export function createPrismaTrackingRepo(
+  db: PrismaClient,
+  hasGps: (companyId: string) => Promise<boolean>,
+): TrackingRepo {
+  return {
+    async createLink(companyId, input) {
+      const order = await db.order.findFirst({ where: { id: input.orderId, companyId }, select: { id: true } });
+      if (order === null) return false;
+      const { tokenHash, ...rest } = input;
+      await db.trackingLink.create({ data: { ...rest, companyId, token: tokenHash } });
+      return true;
+    },
+    async revokeLinks(companyId, orderId, now) {
+      const result = await db.trackingLink.updateMany({
+        where: { companyId, orderId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      return result.count;
+    },
+    async view(tokenHash, now) {
+      const link = await db.trackingLink.findFirst({
+        where: {
+          token: tokenHash,
+          revokedAt: null,
+          expiresAt: { gt: now },
+          company: { isActive: true, deletedAt: null },
+        },
+        select: {
+          id: true,
+          companyId: true,
+          order: {
+            select: {
+              status: true,
+              vehicleId: true,
+              events: {
+                where: { toStatus: "LOADING" },
+                orderBy: { createdAt: "desc" },
+                take: 1,
+                select: { createdAt: true },
+              },
+            },
+          },
+        },
+      });
+      if (link === null) return null;
+      await db.trackingLink.updateMany({
+        where: { id: link.id, companyId: link.companyId },
+        data: { lastViewedAt: now, viewCount: { increment: 1 } },
+      });
+
+      const { status, vehicleId, events } = link.order;
+      const since = events[0]?.createdAt;
+      if ((status !== "LOADING" && status !== "IN_TRANSIT") || vehicleId === null || since === undefined) {
+        return { status, position: null };
+      }
+      const position = await db.gpsPoint.findFirst({
+        where: {
+          companyId: link.companyId,
+          vehicleId,
+          recordedAt: { gte: since },
+          // Tracker data belongs to the paid add-on.
+          ...((await hasGps(link.companyId)) ? {} : { source: "DRIVER_PHONE" as const }),
+        },
+        orderBy: { recordedAt: "desc" },
+        select: { lat: true, lng: true, recordedAt: true },
+      });
+      return { status, position };
+    },
+  };
+}
+
+export async function viewByToken(
+  links: Pick<TrackingRepo, "view">,
+  token: string,
+  now: Date,
+): Promise<PublicView | null> {
+  return /^[A-Za-z0-9_-]{43}$/.test(token) ? links.view(hashToken(token), now) : null;
+}
+
+const orderId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const createBody = z.object({ orderId, hours: z.number().int().min(1).max(720).default(72) });
+const revokeBody = z.object({ orderId });
+
+async function requireEditor(request: Request, deps: TrackingDeps) {
+  assertSameOrigin(request, deps.appUrl);
+  const ctx = await requirePermission("ORDERS", "EDIT")(request, deps);
+  if (ctx.role === "DRIVER") throw new ApiError(403, "FORBIDDEN");
+  return ctx;
+}
+
+export function handleCreateLink(request: Request, deps: TrackingDeps): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requireEditor(request, deps);
+    const body = await readJson(request, createBody);
+    const token = newToken();
+    const expiresAt = new Date(deps.now().getTime() + body.hours * 60 * 60 * 1000);
+    const created = await deps.links.createLink(ctx.companyId, {
+      orderId: body.orderId,
+      tokenHash: hashToken(token),
+      expiresAt,
+      createdById: ctx.userId,
+    });
+    if (!created) throw new ApiError(404, "NOT_FOUND");
+    const url = new URL(`/track/${token}`, deps.appUrl).toString();
+    return jsonResponse({ url, expiresAt: expiresAt.toISOString() }, 201);
+  });
+}
+
+export function handleRevokeLinks(request: Request, deps: TrackingDeps): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requireEditor(request, deps);
+    const body = await readJson(request, revokeBody);
+    return jsonResponse({ revoked: await deps.links.revokeLinks(ctx.companyId, body.orderId, deps.now()) });
+  });
+}
+
+export function getTrackingDeps(): TrackingDeps {
+  const base = getOrdersDeps();
+  return {
+    sessions: base.sessions,
+    users: base.users,
+    engine: base.engine,
+    now: base.now,
+    appUrl: base.appUrl,
+    links: createPrismaTrackingRepo(prisma, (companyId) => hasAddOn(companyId, "GPS")),
+  };
+}
+
+===== src\server\deps.ts =====
+import { getEnv } from "@/lib/env";
+import { prisma } from "@/lib/prisma";
+import { getRedis } from "@/lib/redis";
+import { createSessionStore } from "@/server/auth/session";
+import type { SmsProvider } from "@/server/auth/sms-provider";
+import { createStubSmsProvider } from "@/server/auth/sms-stub";
+import { createStubEmailProvider } from "@/server/email/stub";
+import type { EmailProvider } from "@/server/email/provider";
+import { createRedisKv } from "@/server/kv";
+import { createPermissionEngine } from "@/server/permissions/engine";
+import type { AppDeps } from "@/server/ports";
+import { createPrismaRepos } from "@/server/prisma-repos";
+
+let cached: AppDeps | undefined;
+
+/**
+ * Composition root. Nothing here touches the environment, Redis or the database until a request
+ * needs it, so routes can answer 401 for anonymous callers without any infrastructure.
+ * Live SMS and email providers are not written yet: they need the provider documentation.
+ */
+export function getDeps(): AppDeps {
+  if (cached !== undefined) return cached;
+
+  const isProduction = process.env.NODE_ENV === "production";
+  const kv = createRedisKv(getRedis);
+  const repos = createPrismaRepos(prisma);
+  const stubSms = createStubSmsProvider({ isProduction });
+  const stubEmail = createStubEmailProvider({ isProduction });
+
+  const sms: SmsProvider = {
+    name: "stub",
+    async sendOtp(phone, code) {
+      if (getEnv().SMS_PROVIDER === "live") return { ok: false, reason: "LIVE_SMS_PROVIDER_NOT_CONFIGURED" };
+      return stubSms.sendOtp(phone, code);
+    },
+  };
+  const email: EmailProvider = {
+    name: "stub",
+    async send(message) {
+      if (getEnv().EMAIL_PROVIDER === "live") return { ok: false, reason: "LIVE_EMAIL_PROVIDER_NOT_CONFIGURED" };
+      return stubEmail.send(message);
+    },
+  };
+
+  cached = {
+    kv,
+    users: repos.users,
+    companies: repos.companies,
+    permissions: repos.permissions,
+    audit: repos.audit,
+    sessions: createSessionStore({ kv }),
+    engine: createPermissionEngine({ kv, repo: repos.permissions }),
+    sms,
+    email,
+    get secret() {
+      return getEnv().SESSION_SECRET;
+    },
+    get appUrl() {
+      return getEnv().APP_URL;
+    },
+    isProduction,
+    now: () => new Date(),
+  };
+  return cached;
+}
+
+===== src\server\gps\addon-gate.ts =====
+import type { AddOnCode, PrismaClient } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+
+export type SubscriptionReader = Pick<PrismaClient, "subscription">;
+
+/** Temporary gate until Part 12. Reads only the subscription and its add-ons. */
+export async function hasAddOn(
+  companyId: string,
+  code: AddOnCode,
+  db: SubscriptionReader = prisma,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const subscription = await db.subscription.findUnique({
+    where: { companyId },
+    select: {
+      status: true,
+      trialEndsAt: true,
+      addOns: {
+        where: { companyId, addOn: { code }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  });
+  if (subscription === null || subscription.status === "EXPIRED") return false;
+  if (subscription.status === "TRIAL" && subscription.trialEndsAt !== null && subscription.trialEndsAt <= now) {
+    return false;
+  }
+  return subscription.addOns.length > 0;
+}
+
+===== src\server\gps\addon-gate.test.ts =====
+import { describe, expect, it, vi } from "vitest";
+import { hasAddOn, type SubscriptionReader } from "./addon-gate";
+
+const now = new Date("2026-12-04T06:00:00.000Z");
+
+function reader(value: unknown) {
+  const findUnique = vi.fn(async () => value);
+  return { db: { subscription: { findUnique } } as unknown as SubscriptionReader, findUnique };
+}
+
+const active = { status: "ACTIVE", trialEndsAt: null, addOns: [{ id: "x" }] };
+
+describe("hasAddOn", () => {
+  it("is true for an active subscription with the add-on, scoped by company", async () => {
+    const { db, findUnique } = reader(active);
+    expect(await hasAddOn("company-a", "GPS", db, now)).toBe(true);
+    expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { companyId: "company-a" } }));
+  });
+
+  it.each([
+    ["no subscription", null],
+    ["no add-on", { ...active, addOns: [] }],
+    ["expired subscription", { ...active, status: "EXPIRED" }],
+    ["ended trial", { ...active, status: "TRIAL", trialEndsAt: new Date("2026-12-01T00:00:00.000Z") }],
+  ])("is false with %s", async (_name, value) => {
+    expect(await hasAddOn("company-a", "GPS", reader(value).db, now)).toBe(false);
+  });
+});
+
+===== src\server\reports\addon-gate.ts =====
+import type { PrismaClient } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+
+export type SubscriptionReader = Pick<PrismaClient, "subscription">;
+
+/** Temporary gate until Part 12. Reads only the subscription and its ANALYTICS add-on. */
+export async function hasAnalyticsAddOn(
+  companyId: string,
+  db: SubscriptionReader = prisma,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const subscription = await db.subscription.findUnique({
+    where: { companyId },
+    select: {
+      status: true,
+      trialEndsAt: true,
+      addOns: {
+        where: { companyId, addOn: { code: "ANALYTICS" }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  });
+  if (subscription === null || subscription.status === "EXPIRED") return false;
+  if (subscription.status === "TRIAL" && subscription.trialEndsAt !== null && subscription.trialEndsAt <= now) {
+    return false;
+  }
+  return subscription.addOns.length > 0;
+}
+
+===== src\server\reports\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { createPrismaCurrencyRepo } from "@/server/currency/prisma-repos";
+import { getDeps } from "@/server/deps";
+import { hasAnalyticsAddOn } from "./addon-gate";
+import type { ReportsDeps } from "./ports";
+import { createPrismaReportsRepo } from "./prisma-repos";
+
+let cached: ReportsDeps | undefined;
+
+/** Built from the app-level deps because the view currency preference needs their key-value store. */
+export function getReportsDeps(): ReportsDeps {
+  if (cached !== undefined) return cached;
+  const base = getDeps();
+  cached = {
+    sessions: base.sessions,
+    users: base.users,
+    engine: base.engine,
+    now: base.now,
+    kv: base.kv,
+    repo: createPrismaReportsRepo(prisma),
+    rates: createPrismaCurrencyRepo(prisma),
+    hasAnalytics: (companyId) => hasAnalyticsAddOn(companyId),
+  };
+  return cached;
+}
+
+===== src\server\auth\guards.ts =====
+import type { PermissionAction, PermissionArea, Role } from "@prisma/client";
+import { ApiError } from "@/server/http";
+import type { PermissionEngine } from "@/server/permissions/engine";
+import type { UserRecord, UserRepo } from "@/server/ports";
+import { readSessionToken, type SessionStore } from "./session";
+
+export interface GuardDeps {
+  readonly sessions: SessionStore;
+  readonly users: UserRepo;
+  readonly engine: PermissionEngine;
+}
+
+export interface CompanyContext {
+  readonly user: UserRecord;
+  readonly companyId: string;
+}
+
+export interface AuthContext {
+  readonly userId: string;
+  readonly role: Role;
+  readonly companyId: string;
+}
+
+/** 401 without a valid session; the user row is reloaded every time, so a blocked user loses access at once. */
+export async function requireUser(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<UserRecord> {
+  const token = readSessionToken(request);
+  if (token === null) throw new ApiError(401, "UNAUTHENTICATED");
+  const session = await deps.sessions.read(token);
+  if (session === null) throw new ApiError(401, "UNAUTHENTICATED");
+  const user = await deps.users.findById(session.userId);
+  if (user === null || user.status === "PENDING") throw new ApiError(401, "UNAUTHENTICATED");
+  if (user.status === "BLOCKED") {
+    await deps.sessions.destroy(token);
+    throw new ApiError(403, "USER_BLOCKED");
+  }
+  return user;
+}
+
+/** The company always comes from the user row behind the session, never from the request. */
+export async function requireCompany(
+  request: Request,
+  deps: Pick<GuardDeps, "sessions" | "users">,
+): Promise<CompanyContext> {
+  const user = await requireUser(request, deps);
+  if (user.companyId === null) throw new ApiError(403, "NO_COMPANY");
+  return { user, companyId: user.companyId };
+}
+
+/** Usage: `const ctx = await requirePermission("USERS", "EDIT")(request, deps);` */
+export function requirePermission(
+  area: PermissionArea,
+  action: PermissionAction,
+): (request: Request, deps: GuardDeps) => Promise<AuthContext> {
+  return async (request, deps) => {
+    const { user, companyId } = await requireCompany(request, deps);
+    if (!(await deps.engine.can(companyId, user.role, area, action))) throw new ApiError(403, "FORBIDDEN");
+    return { userId: user.id, role: user.role, companyId };
+  };
+}
+
+/** Only the company OWNER, regardless of the matrix (used for editing the matrix itself). */
+export async function requireOwner(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<AuthContext> {
+  const { user, companyId } = await requireCompany(request, deps);
+  if (user.role !== "OWNER") throw new ApiError(403, "FORBIDDEN");
+  return { userId: user.id, role: user.role, companyId };
+}

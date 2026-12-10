@@ -9,6 +9,7 @@ import type {
   VehicleKind,
 } from "@prisma/client";
 import type { GuardDeps } from "@/server/auth/guards";
+import type { EntitlementRepo } from "@/server/plans/ports";
 
 export type ActiveFilter = "active" | "archived" | "all";
 export interface ListQuery {
@@ -192,4 +193,5 @@ export interface DomainDeps extends GuardDeps {
   readonly drivers: DriverRepo;
   readonly documents: DocumentRepo;
   readonly plans: PlanRepo;
+  readonly entitlements?: EntitlementRepo;
 }

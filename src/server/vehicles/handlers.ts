@@ -4,6 +4,7 @@ import type { DomainDeps } from "@/server/domain/ports";
 import { assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
 import { createVehicleSchema, updateVehicleSchema } from "./schema";
 import { createVehicle, deleteVehicle, getVehicle, listVehicles, updateVehicle, type VehicleView } from "./service";
+import { requireWritable } from "@/server/plans/writable";
 
 export function expiryJson(expiry: VehicleView["expiry"]) {
   return {
@@ -53,6 +54,7 @@ export function handleCreateVehicle(request: Request, deps: DomainDeps): Promise
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("VEHICLES", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     const body = await readJson(request, createVehicleSchema);
     return jsonResponse({ vehicle: vehicleJson(await createVehicle(deps, ctx.companyId, body)) }, 201);
   });
@@ -62,6 +64,7 @@ export function handleUpdateVehicle(request: Request, deps: DomainDeps, id: stri
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("VEHICLES", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     const recordId = parseId(id);
     const patch = await readJson(request, updateVehicleSchema);
     return jsonResponse({ vehicle: vehicleJson(await updateVehicle(deps, ctx.companyId, recordId, patch)) });
@@ -72,6 +75,7 @@ export function handleDeleteVehicle(request: Request, deps: DomainDeps, id: stri
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("VEHICLES", "DELETE")(request, deps);
+    await requireWritable(request, deps, ctx);
     await deleteVehicle(deps, ctx.companyId, parseId(id));
     return jsonResponse({ ok: true });
   });

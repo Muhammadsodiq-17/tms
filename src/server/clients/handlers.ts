@@ -5,6 +5,7 @@ import type { DomainDeps, OrderSummary } from "@/server/domain/ports";
 import { assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
 import { createClientSchema, updateClientSchema } from "./schema";
 import { createClient, deleteClient, getClient, listClients, updateClient, type ClientView } from "./service";
+import { requireWritable } from "@/server/plans/writable";
 
 function clientJson({ client, debt }: ClientView) {
   return {
@@ -59,6 +60,7 @@ export function handleCreateClient(request: Request, deps: DomainDeps): Promise<
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("CLIENTS", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     const body = await readJson(request, createClientSchema);
     return jsonResponse({ client: clientJson(await createClient(deps, ctx.companyId, body)) }, 201);
   });
@@ -68,6 +70,7 @@ export function handleUpdateClient(request: Request, deps: DomainDeps, id: strin
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("CLIENTS", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     const recordId = parseId(id);
     const patch = await readJson(request, updateClientSchema);
     return jsonResponse({ client: clientJson(await updateClient(deps, ctx.companyId, recordId, patch)) });
@@ -78,6 +81,7 @@ export function handleDeleteClient(request: Request, deps: DomainDeps, id: strin
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("CLIENTS", "DELETE")(request, deps);
+    await requireWritable(request, deps, ctx);
     await deleteClient(deps, ctx.companyId, parseId(id));
     return jsonResponse({ ok: true });
   });

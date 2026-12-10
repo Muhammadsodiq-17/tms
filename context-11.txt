@@ -1,0 +1,4620 @@
+﻿
+
+===== package.json =====
+{
+  "name": "yolnoma-tms",
+  "version": "0.2.0",
+  "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run test:e2e && npm run build",
+    "postinstall": "prisma generate",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "prisma db seed",
+    "db:reset": "prisma migrate reset",
+    "db:studio": "prisma studio"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.16.0",
+    "exceljs": "^4.4.0",
+    "ioredis": "^5.6.0",
+    "next": "^16.0.0",
+    "pdf-lib": "^1.17.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "socket.io": "^4.8.1",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "eslint": "^9.0.0",
+    "eslint-config-next": "^16.0.0",
+    "prisma": "^6.16.0",
+    "socket.io-client": "^4.8.4",
+    "tailwindcss": "^4.1.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}
+
+===== prisma\schema.prisma =====
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Enums в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+enum Role {
+  OWNER
+  MANAGER
+  DISPATCHER
+  ACCOUNTANT
+  STAFF
+  DRIVER
+  SUPERADMIN
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  BLOCKED
+}
+
+enum Locale {
+  UZ
+  RU
+  EN
+}
+
+enum Currency {
+  UZS
+  USD
+  EUR
+  RUB
+}
+
+enum OrderType {
+  LOCAL
+  INTERNATIONAL
+}
+
+enum OrderStatus {
+  NEW
+  ASSIGNED
+  LOADING
+  IN_TRANSIT
+  DELIVERED
+  INVOICED
+  PAID
+  CANCELLED
+}
+
+enum DocumentType {
+  CMR
+  TTN
+  POD
+  CONTRACT
+  INVOICE
+  CUSTOMS
+  VEHICLE_REGISTRATION
+  DRIVER_LICENSE
+  INSURANCE
+  OTHER
+}
+
+enum DocumentMode {
+  WARN_ONLY
+  BLOCK_EXPIRED
+  STRICT
+}
+
+enum ExpenseCategory {
+  FUEL
+  TOLL
+  REPAIR
+  SALARY
+  CUSTOMS
+  OTHER
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  VOID
+}
+
+enum PaymentMethod {
+  CASH
+  TRANSFER
+  CARD
+  OTHER
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  EXPIRED
+}
+
+enum MaintenanceType {
+  OIL
+  TIRES
+  INSPECTION
+  REPAIR
+  OTHER
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  SMS
+  PUSH
+  TELEGRAM
+}
+
+enum PermissionArea {
+  ORDERS
+  DRIVERS
+  VEHICLES
+  CLIENTS
+  FINANCE
+  REPORTS
+  DOCUMENTS
+  INVENTORY
+  SCHEDULE
+  CARGO_BOARD
+  ROUTING
+  SETTINGS
+  USERS
+}
+
+enum PermissionAction {
+  VIEW
+  EDIT
+  DELETE
+}
+
+enum AddOnCode {
+  GPS
+  ROUTING
+  ANALYTICS
+  INVENTORY
+  API_ACCESS
+}
+
+enum InviteVia {
+  PHONE
+  EMAIL
+}
+
+enum GpsPointSource {
+  TRACKER
+  DRIVER_PHONE
+}
+
+enum OrderEventType {
+  CREATED
+  STATUS_CHANGE
+  ASSIGNMENT
+  NOTE
+  LOCATION
+  DOCUMENT
+}
+
+enum StockMovementType {
+  IN
+  OUT
+  ADJUSTMENT
+}
+
+enum ImportKind {
+  CLIENTS
+  VEHICLES
+  DRIVERS
+  ORDERS
+  INVENTORY
+}
+
+enum ImportStatus {
+  PENDING
+  VALIDATING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum SmsStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Tenant root в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model Company {
+  id                String    @id @default(cuid())
+  name              String
+  legalName         String?
+  tin               String?
+  phone             String?
+  email             String?
+  address           String?
+  city              String?
+  baseCurrency      Currency  @default(UZS)
+  defaultLocale     Locale    @default(UZ)
+  timezone          String    @default("Asia/Tashkent")
+  logoKey           String?
+  nextOrderNumber   Int       @default(1)
+  nextInvoiceNumber Int       @default(1)
+  isActive          Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  users                   User[]
+  rolePermissions         RolePermission[]
+  clients                 Client[]
+  vehicleKinds            VehicleKind[]
+  vehicles                Vehicle[]
+  drivers                 Driver[]
+  cargoCategories         CargoCategory[]
+  cargoVehicleRules       CargoVehicleRule[]
+  orders                  Order[]
+  orderEvents             OrderEvent[]
+  documents               Document[]
+  documentPolicy          DocumentPolicy?
+  expenses                Expense[]
+  fuelLogs                FuelLog[]
+  maintenanceRecords      MaintenanceRecord[]
+  payrollEntries          PayrollEntry[]
+  invoices                Invoice[]
+  invoiceItems            InvoiceItem[]
+  payments                Payment[]
+  exchangeRates           ExchangeRate[]
+  exchangeRateHistory     ExchangeRateHistory[]
+  gpsIntegrations         GpsIntegration[]
+  gpsPoints               GpsPoint[]
+  trackingLinks           TrackingLink[]
+  rateCards               RateCard[]
+  routePlans              RoutePlan[]
+  inventoryItems          InventoryItem[]
+  stockMovements          StockMovement[]
+  subscription            Subscription?
+  subscriptionAddOns      SubscriptionAddOn[]
+  onboardingProgress      OnboardingProgress?
+  tourProgress            TourProgress[]
+  importJobs              ImportJob[]
+  notifications           Notification[]
+  pushSubscriptions       PushSubscription[]
+  notificationPreferences NotificationPreference[]
+  telegramLinks           TelegramLink[]
+  smsLogs                 SmsLog[]
+  auditLogs               AuditLog[]
+
+  @@index([isActive])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Users and permissions в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model User {
+  id              String     @id @default(cuid())
+  companyId       String? // null only for SUPERADMIN
+  role            Role
+  status          UserStatus @default(PENDING)
+  fullName        String
+  phone           String?    @unique // sign-in identifier; null only while an email-only invite is pending
+  email           String?    @unique
+  passwordHash    String?
+  phoneVerifiedAt DateTime?
+  locale          Locale     @default(UZ)
+  inviteVia       InviteVia?
+  inviteTokenHash String?    @unique // SHA-256 hex of the invite token
+  inviteExpiresAt DateTime?
+  invitedById     String?
+  lastLoginAt     DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  company                 Company?                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invitedBy               User?                    @relation("UserInvites", fields: [invitedById], references: [id], onDelete: SetNull)
+  invitees                User[]                   @relation("UserInvites")
+  driver                  Driver?
+  ordersCreated           Order[]
+  orderEvents             OrderEvent[]
+  documentsUploaded       Document[]
+  paymentsRecorded        Payment[]
+  exchangeRatesUpdated    ExchangeRate[]
+  exchangeRateChanges     ExchangeRateHistory[]
+  trackingLinksCreated    TrackingLink[]
+  importJobs              ImportJob[]
+  tourProgress            TourProgress[]
+  notifications           Notification[]
+  pushSubscriptions       PushSubscription[]
+  notificationPreferences NotificationPreference[]
+  telegramLink            TelegramLink?
+  smsLogs                 SmsLog[]
+  auditLogs               AuditLog[]
+
+  @@index([companyId, role])
+  @@index([companyId, status])
+  @@index([invitedById])
+}
+
+model RolePermission {
+  id        String           @id @default(cuid())
+  companyId String
+  role      Role
+  area      PermissionArea
+  action    PermissionAction
+  allowed   Boolean          @default(false) // OWNER rows are always allowed and rejected on edit (server rule)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, role, area, action])
+  @@index([companyId, role])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Clients в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model Client {
+  id            String   @id @default(cuid())
+  companyId     String
+  name          String
+  legalName     String?
+  tin           String?
+  contactPerson String?
+  phone         String?
+  email         String?
+  address       String?
+  city          String?
+  country       String   @default("UZ")
+  notes         String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  orders    Order[]
+  invoices  Invoice[]
+  documents Document[]
+  rateCards RateCard[]
+
+  @@unique([companyId, tin])
+  @@index([companyId, name])
+  @@index([companyId, isActive])
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Fleet в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+model VehicleKind {
+  id        String   @id @default(cuid())
+  companyId String
+  code      String
+  name      String
+  nameRu    String?
+  nameEn    String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vehicles          Vehicle[]
+  cargoVehicleRules CargoVehicleRule[]
+  rateCards         RateCard[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
+model Vehicle {
+  id               String   @id @default(cuid())
+  companyId        String
+  kindId           String
+  plate            String
+  make             String?
+  model            String?
+  year             Int?
+  vin              String?
+  capacityKg       Int
+  capacityVolumeM3 Decimal? @db.Decimal(10, 2)
+  odometerKm       Int      @default(0)
+  gpsDeviceId      String?
+  isActive         Boolean  @default(true)
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  kind               VehicleKind         @relation(fields: [kindId], references: [id], onDelete: Restrict)
+  orders             Order[]
+  documents          Document[]
+
+===== src\lib\env.ts =====
+import { z } from "zod";
+
+const providerMode = z.enum(["stub", "live"]);
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, "must start with postgresql://"),
+    REDIS_URL: z.string().regex(/^rediss?:\/\//, "must start with redis:// or rediss://"),
+    APP_URL: z.url(),
+    SESSION_SECRET: z.string().min(32, "must be at least 32 characters"),
+    SOCKET_PORT: z.coerce.number().int().min(1).max(65535).default(4001),
+    SOCKET_CORS_ORIGIN: z.string().min(1).default("http://localhost:3000"),
+    SMS_PROVIDER: providerMode.default("stub"),
+    EMAIL_PROVIDER: providerMode.default("stub"),
+    TELEGRAM_PROVIDER: providerMode.default("stub"),
+    ROUTING_PROVIDER: providerMode.default("stub"),
+    STORAGE_PROVIDER: providerMode.default("stub"),
+    TELEGRAM_BOT_TOKEN: z.string().min(1).optional(),
+  })
+  .refine((value) => value.TELEGRAM_PROVIDER !== "live" || value.TELEGRAM_BOT_TOKEN !== undefined, {
+    message: "is required when TELEGRAM_PROVIDER=live",
+    path: ["TELEGRAM_BOT_TOKEN"],
+  });
+
+export type Env = z.infer<typeof envSchema>;
+export type EnvSource = Readonly<Record<string, string | undefined>>;
+
+// Empty strings (for example "TELEGRAM_BOT_TOKEN=" copied from .env.example) count as unset.
+export function parseEnv(source: EnvSource): Env {
+  const cleaned: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value !== undefined && value.trim() !== "") {
+      cleaned[key] = value;
+    }
+  }
+
+  const result = envSchema.safeParse(cleaned);
+  if (!result.success) {
+    const lines = result.error.issues.map((issue) => {
+      const name = issue.path.map(String).join(".");
+      return `- ${name === "" ? "(root)" : name}: ${issue.message}`;
+    });
+    throw new Error(`Invalid environment variables:\n${lines.join("\n")}`);
+  }
+  return result.data;
+}
+
+let cached: Env | undefined;
+
+export function getEnv(): Env {
+  if (cached === undefined) {
+    cached = parseEnv(process.env);
+  }
+  return cached;
+}
+
+export function resetEnvCacheForTests(): void {
+  cached = undefined;
+}
+
+===== src\lib\money.ts =====
+import type { AppLocale } from "./i18n/locales";
+
+/*
+ * Money rules
+ * - Amounts are bigint minor units (UZS tiyin, USD cents, EUR cents, RUB kopecks).
+ * - RATE_SCALE = 1_000_000. A stored exchange rate (ExchangeRate.rateScaled) means:
+ *     base-currency units per 1 unit of the foreign currency, multiplied by 1_000_000.
+ *   Example: 1 USD = 12,650.50 UZS is stored as 12_650_500_000.
+ * - Every conversion multiplies first and divides once, so rounding happens exactly once.
+ * - Rounding rule: round half away from zero (2.5 -> 3, -2.5 -> -3).
+ * - JSON carries amounts as decimal strings (see minorToJson); never as numbers.
+ */
+
+export const CURRENCIES = ["UZS", "USD", "EUR", "RUB"] as const;
+export type CurrencyCode = (typeof CURRENCIES)[number];
+
+export const CURRENCY_MINOR_DIGITS: Readonly<Record<CurrencyCode, number>> = {
+  UZS: 2,
+  USD: 2,
+  EUR: 2,
+  RUB: 2,
+};
+
+export const RATE_SCALE = 1_000_000n;
+export const RATE_SCALE_DIGITS = 6;
+
+export type MoneyErrorCode =
+  | "INVALID_AMOUNT"
+  | "INVALID_RATE"
+  | "MISSING_RATE"
+  | "DIVISION_BY_ZERO";
+
+export class MoneyError extends Error {
+  readonly code: MoneyErrorCode;
+
+  constructor(code: MoneyErrorCode, message: string) {
+    super(message);
+    this.name = "MoneyError";
+    this.code = code;
+  }
+}
+
+export function isCurrencyCode(value: string): value is CurrencyCode {
+  return (CURRENCIES as readonly string[]).includes(value);
+}
+
+function pow10(exponent: number): bigint {
+  return 10n ** BigInt(exponent);
+}
+
+function countOf(text: string, char: string): number {
+  return text.split(char).length - 1;
+}
+
+function invalidAmount(input: string): MoneyError {
+  return new MoneyError("INVALID_AMOUNT", `Cannot read "${input}" as an amount`);
+}
+
+function assertPositiveRate(rateScaled: bigint): void {
+  if (rateScaled <= 0n) {
+    throw new MoneyError("INVALID_RATE", "Exchange rate must be greater than zero");
+  }
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Rounding в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+export function divRoundHalfAwayFromZero(numerator: bigint, denominator: bigint): bigint {
+  if (denominator <= 0n) {
+    throw new MoneyError("DIVISION_BY_ZERO", "Denominator must be greater than zero");
+  }
+  const quotient = numerator / denominator;
+  const remainder = numerator % denominator;
+  const twiceRemainder = (remainder < 0n ? -remainder : remainder) * 2n;
+  if (twiceRemainder >= denominator) {
+    return numerator < 0n ? quotient - 1n : quotient + 1n;
+  }
+  return quotient;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Formatting в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+const SEPARATORS: Readonly<Record<AppLocale, { group: string; decimal: string }>> = {
+  en: { group: ",", decimal: "." },
+  ru: { group: "\u00A0", decimal: "," },
+  uz: { group: "\u00A0", decimal: "," },
+};
+
+const CURRENCY_LABELS: Readonly<Record<CurrencyCode, Readonly<Record<AppLocale, string>>>> = {
+  UZS: { uz: "so'm", ru: "СЃСѓРј", en: "UZS" },
+  USD: { uz: "$", ru: "$", en: "$" },
+  EUR: { uz: "в‚¬", ru: "в‚¬", en: "в‚¬" },
+  RUB: { uz: "в‚Ѕ", ru: "в‚Ѕ", en: "в‚Ѕ" },
+};
+
+function groupDigits(digits: string, separator: string): string {
+  const firstGroupLength = digits.length % 3 === 0 ? 3 : digits.length % 3;
+  let result = digits.slice(0, firstGroupLength);
+  for (let index = firstGroupLength; index < digits.length; index += 3) {
+    result += separator + digits.slice(index, index + 3);
+  }
+  return result;
+}
+
+export interface FormatOptions {
+  /** "auto" hides a zero fraction (1 500), "always" shows it (1 500,00). Default "auto". */
+  fraction?: "auto" | "always";
+}
+
+export function formatMinor(
+  amountMinor: bigint,
+  currency: CurrencyCode,
+  locale: AppLocale,
+  options: FormatOptions = {},
+): string {
+  const digits = CURRENCY_MINOR_DIGITS[currency];
+  const separators = SEPARATORS[locale];
+  const negative = amountMinor < 0n;
+  const absolute = negative ? -amountMinor : amountMinor;
+  const unit = pow10(digits);
+  const whole = absolute / unit;
+  const fraction = absolute % unit;
+
+  let text = groupDigits(whole.toString(), separators.group);
+  if (digits > 0 && (options.fraction === "always" || fraction !== 0n)) {
+    text += separators.decimal + fraction.toString().padStart(digits, "0");
+  }
+  return negative ? `-${text}` : text;
+}
+
+export function formatMoney(
+  amountMinor: bigint,
+  currency: CurrencyCode,
+  locale: AppLocale,
+  options: FormatOptions = {},
+): string {
+  return `${formatMinor(amountMinor, currency, locale, options)}\u00A0${CURRENCY_LABELS[currency][locale]}`;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Parsing в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+/*
+ * parseMinor accepts what people type, without locale guessing:
+ * - spaces (including non-breaking) are ignored
+ * - "." and "," may each be a decimal or a grouping separator:
+ *   - both present: the last one is the decimal separator, the other groups thousands
+ *   - one kind, repeated: grouping ("1.234.567")
+ *   - one kind, once: decimal when 1..digits digits follow ("12,5"), otherwise it must be
+ *     a valid thousands group ("1,234"); "0,125" and "1,2345" are rejected
+ * - at most `digits` fraction digits; no rounding of user input
+ */
+function findDecimalIndex(body: string, digits: number): number {
+  const lastDot = body.lastIndexOf(".");
+  const lastComma = body.lastIndexOf(",");
+  if (lastDot === -1 && lastComma === -1) return -1;
+
+  if (lastDot !== -1 && lastComma !== -1) {
+    const decimalChar = lastDot > lastComma ? "." : ",";
+    return countOf(body, decimalChar) === 1 ? Math.max(lastDot, lastComma) : -2;
+  }
+
+  const separator = lastDot !== -1 ? "." : ",";
+  const index = lastDot !== -1 ? lastDot : lastComma;
+  if (countOf(body, separator) > 1) return -1;
+  const digitsAfter = body.length - index - 1;
+  return digitsAfter >= 1 && digitsAfter <= digits ? index : -1;
+}
+
+export function parseMinor(input: string, currency: CurrencyCode): bigint {
+  const digits = CURRENCY_MINOR_DIGITS[currency];
+  let body = input.replace(/\s/g, "");
+  let negative = false;
+
+  if (body.startsWith("-")) {
+    negative = true;
+    body = body.slice(1);
+  } else if (body.startsWith("+")) {
+    body = body.slice(1);
+  }
+
+  if (body === "" || !/^[0-9.,]+$/.test(body)) throw invalidAmount(input);
+  if (/^[.,]|[.,]$|[.,]{2}/.test(body)) throw invalidAmount(input);
+
+  const decimalIndex = findDecimalIndex(body, digits);
+  if (decimalIndex === -2) throw invalidAmount(input);
+
+  const wholeRaw = decimalIndex === -1 ? body : body.slice(0, decimalIndex);
+  const fractionRaw = decimalIndex === -1 ? "" : body.slice(decimalIndex + 1);
+
+  const wholeSeparators = wholeRaw.replace(/[0-9]/g, "");
+  if (wholeSeparators.length > 0) {
+    const sameSeparator = new Set(wholeSeparators).size === 1;
+    if (!sameSeparator || !/^[1-9][0-9]{0,2}(?:[.,][0-9]{3})+$/.test(wholeRaw)) {
+      throw invalidAmount(input);
+    }
+  }
+  if (fractionRaw.length > digits) throw invalidAmount(input);
+
+  const wholeDigits = wholeRaw.replace(/[.,]/g, "");
+  const fractionDigits = fractionRaw.padEnd(digits, "0");
+  const minor = BigInt(wholeDigits) * pow10(digits) + BigInt(fractionDigits === "" ? "0" : fractionDigits);
+  return negative ? -minor : minor;
+}
+
+export function tryParseMinor(input: string, currency: CurrencyCode): bigint | null {
+  try {
+    return parseMinor(input, currency);
+  } catch (error) {
+    if (error instanceof MoneyError) return null;
+    throw error;
+  }
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Rates в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+/** "12650.5" or "12650,5" -> 12_650_500_000n. At most 6 decimals, must be greater than zero. */
+export function parseRate(input: string): bigint {
+  const compact = input.replace(/\s/g, "");
+  if (!/^[0-9]+(?:[.,][0-9]{1,6})?$/.test(compact)) {
+    throw new MoneyError("INVALID_RATE", `Cannot read "${input}" as an exchange rate`);
+  }
+  const [whole = "0", fraction = ""] = compact.split(/[.,]/);
+  const rateScaled = BigInt(whole) * RATE_SCALE + BigInt(fraction.padEnd(RATE_SCALE_DIGITS, "0"));
+  assertPositiveRate(rateScaled);
+  return rateScaled;
+}
+
+/** 12_650_500_000n -> "12650.50" (technical form, "." decimal, at least 2 decimals). */
+export function formatRate(rateScaled: bigint): string {
+  assertPositiveRate(rateScaled);
+  const whole = rateScaled / RATE_SCALE;
+  const fraction = (rateScaled % RATE_SCALE).toString().padStart(RATE_SCALE_DIGITS, "0");
+  const trimmed = fraction.replace(/0+$/, "");
+  return `${whole.toString()}.${trimmed.length < 2 ? trimmed.padEnd(2, "0") : trimmed}`;
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ Conversion в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+/**
+ * Converts with one stored rate: `rateScaled` is units of `to` per 1 unit of `from`, times RATE_SCALE.
+ * Digit-aware, so currencies with different minor digits would still convert correctly.
+ */
+export function convertWithRate(
+  amountMinor: bigint,
+  rateScaled: bigint,
+  from: CurrencyCode,
+  to: CurrencyCode,
+): bigint {
+  assertPositiveRate(rateScaled);
+  const numerator = amountMinor * rateScaled * pow10(CURRENCY_MINOR_DIGITS[to]);
+  const denominator = RATE_SCALE * pow10(CURRENCY_MINOR_DIGITS[from]);
+  return divRoundHalfAwayFromZero(numerator, denominator);
+}
+
+/** Rates against the company base currency. The base currency itself needs no entry. */
+export type RateTable = Readonly<Partial<Record<CurrencyCode, bigint>>>;
+
+function rateToBase(currency: CurrencyCode, base: CurrencyCode, rates: RateTable): bigint {
+  if (currency === base) return RATE_SCALE;
+  const rate = rates[currency];
+  if (rate === undefined) {
+    throw new MoneyError("MISSING_RATE", `No exchange rate stored for ${currency}`);
+  }
+  assertPositiveRate(rate);
+  return rate;
+}
+
+/** Converts between any two currencies through the base currency with a single rounding step. */
+export function convertBetween(
+  amountMinor: bigint,
+  from: CurrencyCode,
+  to: CurrencyCode,
+  base: CurrencyCode,
+  rates: RateTable,
+): bigint {
+  if (from === to) return amountMinor;
+  const fromRate = rateToBase(from, base, rates);
+  const toRate = rateToBase(to, base, rates);
+  const numerator = amountMinor * fromRate * pow10(CURRENCY_MINOR_DIGITS[to]);
+  const denominator = toRate * pow10(CURRENCY_MINOR_DIGITS[from]);
+  return divRoundHalfAwayFromZero(numerator, denominator);
+}
+
+/** Percentage in basis points (1200 = 12%), rounded half away from zero. */
+export function applyBps(amountMinor: bigint, basisPoints: number): bigint {
+  if (!Number.isInteger(basisPoints)) {
+    throw new MoneyError("INVALID_AMOUNT", "Basis points must be an integer");
+  }
+  return divRoundHalfAwayFromZero(amountMinor * BigInt(basisPoints), 10_000n);
+}
+
+// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ JSON boundary в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+export function minorToJson(amountMinor: bigint): string {
+  return amountMinor.toString();
+}
+
+export function minorFromJson(value: string): bigint {
+  if (!/^-?[0-9]+$/.test(value)) {
+    throw new MoneyError("INVALID_AMOUNT", "Amount must be a string of digits");
+  }
+  return BigInt(value);
+}
+
+===== src\lib\auth-paths.ts =====
+export const SESSION_COOKIE = "tms_session";
+export const SIGNUP_COOKIE = "tms_signup";
+export const DEFAULT_AFTER_LOGIN_PATH = "/dashboard";
+
+export const PROTECTED_PREFIXES: readonly string[] = [
+  "/dashboard",
+  "/orders",
+  "/cargo-board",
+  "/schedule",
+  "/clients",
+  "/vehicles",
+  "/drivers",
+  "/documents",
+  "/invoices",
+  "/payments",
+  "/expenses",
+  "/payroll",
+  "/fuel",
+  "/maintenance",
+  "/inventory",
+  "/reports",
+  "/calculator",
+  "/routing",
+  "/tracking",
+  "/map",
+  "/driver",
+  "/notifications",
+  "/onboarding",
+  "/settings",
+  "/superadmin",
+];
+
+export function isProtectedPath(pathname: string): boolean {
+  return PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
+/** Only same-site relative paths are accepted as a post-login target (blocks open redirects). */
+export function safeNextPath(value: string | null | undefined): string {
+  if (value === null || value === undefined) return DEFAULT_AFTER_LOGIN_PATH;
+  if (value.length > 300 || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+    return DEFAULT_AFTER_LOGIN_PATH;
+  }
+  if (value === "/api" || value.startsWith("/api/")) return DEFAULT_AFTER_LOGIN_PATH;
+  if ([...value].some((char) => char.charCodeAt(0) < 32)) return DEFAULT_AFTER_LOGIN_PATH;
+  return value;
+}
+
+===== src\server\ports.ts =====
+import type { PermissionAction, PermissionArea, Role, UserStatus } from "@prisma/client";
+import type { AppLocale } from "@/lib/i18n/locales";
+import type { SessionStore } from "@/server/auth/session";
+import type { SmsProvider } from "@/server/auth/sms-provider";
+import type { EmailProvider } from "@/server/email/provider";
+import type { KeyValueStore } from "@/server/kv";
+import type { PermissionEngine } from "@/server/permissions/engine";
+
+export type AuditJson = string | number | boolean | AuditJson[] | { [key: string]: AuditJson };
+
+export interface AuditEntry {
+  companyId: string | null;
+  actorId: string | null;
+  actorRole: Role | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  before?: AuditJson;
+  after?: AuditJson;
+  ip: string | null;
+  userAgent: string | null;
+}
+
+export interface UserRecord {
+  id: string;
+  companyId: string | null;
+  role: Role;
+  status: UserStatus;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  locale: AppLocale;
+  inviteExpiresAt: Date | null;
+}
+
+export interface NewInvite {
+  companyId: string;
+  role: Role;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  via: "PHONE" | "EMAIL";
+  tokenHash: string | null;
+  expiresAt: Date;
+  invitedById: string;
+}
+
+export interface RefreshInvite {
+  role: Role;
+  fullName: string;
+  tokenHash: string | null;
+  expiresAt: Date;
+  invitedById: string;
+}
+
+export interface UserRepo {
+  findById(id: string): Promise<UserRecord | null>;
+  findByPhone(phone: string): Promise<UserRecord | null>;
+  findByEmail(email: string): Promise<UserRecord | null>;
+  findByInviteTokenHash(tokenHash: string): Promise<UserRecord | null>;
+  listByCompany(companyId: string): Promise<UserRecord[]>;
+  createInvite(input: NewInvite): Promise<UserRecord>;
+  /** Scoped: only a PENDING user of this company can be refreshed. */
+  refreshInvite(companyId: string, userId: string, input: RefreshInvite): Promise<UserRecord>;
+  /** Activates a pending user, optionally binding a verified phone, and stamps the login time. */
+  completeLogin(userId: string, options: { phone?: string; now: Date }): Promise<UserRecord>;
+  setLocale(userId: string, locale: AppLocale): Promise<void>;
+}
+
+export interface CreateCompanyInput {
+  companyName: string;
+  fullName: string;
+  phone: string;
+  locale: AppLocale;
+  now: Date;
+}
+
+export interface CreatedCompany {
+  company: { id: string; name: string };
+  user: UserRecord;
+}
+
+export interface CompanyRepo {
+  /** Creates the company, its OWNER and all trial defaults in one transaction. */
+  createWithOwner(input: CreateCompanyInput): Promise<CreatedCompany>;
+  findById(companyId: string): Promise<{ id: string; name: string; baseCurrency: string } | null>;
+}
+
+export interface PermissionCell {
+  role: Role;
+  area: PermissionArea;
+  action: PermissionAction;
+  allowed: boolean;
+}
+
+export interface PermissionRepo {
+  listByCompany(companyId: string): Promise<PermissionCell[]>;
+  /** Applies the changes and writes the audit entry in the same transaction. */
+  applyChanges(companyId: string, changes: readonly PermissionCell[], audit: AuditEntry): Promise<void>;
+}
+
+export interface AuditRepo {
+  write(entry: AuditEntry): Promise<void>;
+}
+
+export interface AppDeps {
+  readonly kv: KeyValueStore;
+  readonly users: UserRepo;
+  readonly companies: CompanyRepo;
+  readonly permissions: PermissionRepo;
+  readonly audit: AuditRepo;
+  readonly sessions: SessionStore;
+  readonly engine: PermissionEngine;
+  readonly sms: SmsProvider;
+  readonly email: EmailProvider;
+  readonly secret: string;
+  readonly appUrl: string;
+  readonly isProduction: boolean;
+  readonly now: () => Date;
+}
+
+===== src\server\http.ts =====
+import { ZodError, z } from "zod";
+import { normalizePhone } from "@/lib/phone";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details: Readonly<Record<string, unknown>>;
+
+  constructor(status: number, code: string, details: Record<string, unknown> = {}) {
+    super(code);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export function jsonResponse(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...headers,
+    },
+  });
+}
+
+export function errorResponse(error: unknown): Response {
+  if (error instanceof ApiError) {
+    const retryAfter = error.details.retryAfterSeconds;
+    return jsonResponse(
+      { error: { code: error.code, ...error.details } },
+      error.status,
+      typeof retryAfter === "number" ? { "retry-after": String(retryAfter) } : {},
+    );
+  }
+  if (error instanceof ZodError) {
+    return jsonResponse(
+      {
+        error: {
+          code: "VALIDATION_FAILED",
+          issues: error.issues.map((issue) => ({ path: issue.path.map(String).join("."), message: issue.message })),
+        },
+      },
+      400,
+    );
+  }
+  console.error("[api] unexpected error:", error instanceof Error ? error.message : "unknown");
+  return jsonResponse({ error: { code: "INTERNAL" } }, 500);
+}
+
+export async function handle(action: () => Promise<Response>): Promise<Response> {
+  try {
+    return await action();
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+const MAX_BODY_CHARS = 65_536;
+
+export async function readJson<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().startsWith("application/json")) {
+    throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE");
+  }
+  const text = await request.text();
+  if (text.length > MAX_BODY_CHARS) throw new ApiError(413, "BODY_TOO_LARGE");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ApiError(400, "INVALID_JSON");
+  }
+  return schema.parse(raw);
+}
+
+/** Uses the first X-Forwarded-For hop, so the app must run behind a proxy that sets it. */
+export function getClientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  const first = forwarded?.split(",")[0]?.trim();
+  if (first !== undefined && first !== "") return first;
+  const real = request.headers.get("x-real-ip")?.trim();
+  return real !== undefined && real !== "" ? real : "unknown";
+}
+
+export function getRequestMeta(request: Request): { ip: string | null; userAgent: string | null } {
+  const ip = getClientIp(request);
+  return { ip: ip === "unknown" ? null : ip, userAgent: request.headers.get("user-agent") };
+}
+
+/** Browsers always send Origin on cross-site POST/PUT; reject when it is not our own origin. */
+export function assertSameOrigin(request: Request, appUrl: string): void {
+  if (request.method === "GET" || request.method === "HEAD") return;
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== new URL(appUrl).origin) {
+    throw new ApiError(403, "BAD_ORIGIN");
+  }
+}
+
+export function zEnum<T extends string>(values: readonly T[]): z.ZodType<T> {
+  return z.custom<T>((value) => typeof value === "string" && (values as readonly string[]).includes(value), {
+    message: "INVALID_ENUM",
+  });
+}
+
+/** Accepts any +998 format and outputs E.164. */
+export const phoneField = z
+  .string()
+  .max(32)
+  .refine((value) => normalizePhone(value) !== null, { message: "INVALID_PHONE" })
+  .transform((value) => normalizePhone(value) ?? "");
+
+===== src\server\auth\guards.ts =====
+import type { PermissionAction, PermissionArea, Role } from "@prisma/client";
+import { ApiError } from "@/server/http";
+import type { PermissionEngine } from "@/server/permissions/engine";
+import type { UserRecord, UserRepo } from "@/server/ports";
+import { readSessionToken, type SessionStore } from "./session";
+
+export interface GuardDeps {
+  readonly sessions: SessionStore;
+  readonly users: UserRepo;
+  readonly engine: PermissionEngine;
+}
+
+export interface CompanyContext {
+  readonly user: UserRecord;
+  readonly companyId: string;
+}
+
+export interface AuthContext {
+  readonly userId: string;
+  readonly role: Role;
+  readonly companyId: string;
+}
+
+/** 401 without a valid session; the user row is reloaded every time, so a blocked user loses access at once. */
+export async function requireUser(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<UserRecord> {
+  const token = readSessionToken(request);
+  if (token === null) throw new ApiError(401, "UNAUTHENTICATED");
+  const session = await deps.sessions.read(token);
+  if (session === null) throw new ApiError(401, "UNAUTHENTICATED");
+  const user = await deps.users.findById(session.userId);
+  if (user === null || user.status === "PENDING") throw new ApiError(401, "UNAUTHENTICATED");
+  if (user.status === "BLOCKED") {
+    await deps.sessions.destroy(token);
+    throw new ApiError(403, "USER_BLOCKED");
+  }
+  return user;
+}
+
+/** The company always comes from the user row behind the session, never from the request. */
+export async function requireCompany(
+  request: Request,
+  deps: Pick<GuardDeps, "sessions" | "users">,
+): Promise<CompanyContext> {
+  const user = await requireUser(request, deps);
+  if (user.companyId === null) throw new ApiError(403, "NO_COMPANY");
+  return { user, companyId: user.companyId };
+}
+
+/** Usage: `const ctx = await requirePermission("USERS", "EDIT")(request, deps);` */
+export function requirePermission(
+  area: PermissionArea,
+  action: PermissionAction,
+): (request: Request, deps: GuardDeps) => Promise<AuthContext> {
+  return async (request, deps) => {
+    const { user, companyId } = await requireCompany(request, deps);
+    if (!(await deps.engine.can(companyId, user.role, area, action))) throw new ApiError(403, "FORBIDDEN");
+    return { userId: user.id, role: user.role, companyId };
+  };
+}
+
+/** Only the company OWNER, regardless of the matrix (used for editing the matrix itself). */
+export async function requireOwner(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<AuthContext> {
+  const { user, companyId } = await requireCompany(request, deps);
+  if (user.role !== "OWNER") throw new ApiError(403, "FORBIDDEN");
+  return { userId: user.id, role: user.role, companyId };
+}
+
+===== src\server\permissions\defaults.ts =====
+import type { PermissionAction, PermissionArea, Role } from "@prisma/client";
+import { DEFAULT_ROLE_GRANTS } from "@/lib/defaults";
+
+export {
+  DEFAULT_ROLE_GRANTS,
+  PERMISSION_ACTIONS,
+  PERMISSION_AREAS,
+  TENANT_ROLES,
+  buildDefaultPermissionRows,
+} from "@/lib/defaults";
+export type { PermissionRow, TenantRole } from "@/lib/defaults";
+
+/** The seeded decision for one cell. OWNER is always allowed; SUPERADMIN has no tenant rows. */
+export function isDefaultAllowed(role: Role, area: PermissionArea, action: PermissionAction): boolean {
+  if (role === "OWNER") return true;
+  if (role === "SUPERADMIN") return false;
+  return DEFAULT_ROLE_GRANTS[role][area]?.includes(action) ?? false;
+}
+
+===== src\server\reports\addon-gate.ts =====
+import type { PrismaClient } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+
+export type SubscriptionReader = Pick<PrismaClient, "subscription">;
+
+/** Temporary gate until Part 12. Reads only the subscription and its ANALYTICS add-on. */
+export async function hasAnalyticsAddOn(
+  companyId: string,
+  db: SubscriptionReader = prisma,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const subscription = await db.subscription.findUnique({
+    where: { companyId },
+    select: {
+      status: true,
+      trialEndsAt: true,
+      addOns: {
+        where: { companyId, addOn: { code: "ANALYTICS" }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  });
+  if (subscription === null || subscription.status === "EXPIRED") return false;
+  if (subscription.status === "TRIAL" && subscription.trialEndsAt !== null && subscription.trialEndsAt <= now) {
+    return false;
+  }
+  return subscription.addOns.length > 0;
+}
+
+===== src\server\reports\addon-gate.test.ts =====
+import { describe, expect, it, vi } from "vitest";
+import { hasAnalyticsAddOn, type SubscriptionReader } from "./addon-gate";
+
+const now = new Date("2026-12-09T04:00:00.000Z");
+
+function reader(value: unknown) {
+  const findUnique = vi.fn(async () => value);
+  return { db: { subscription: { findUnique } } as unknown as SubscriptionReader, findUnique };
+}
+
+const active = { status: "ACTIVE", trialEndsAt: null, addOns: [{ id: "x" }] };
+
+describe("hasAnalyticsAddOn", () => {
+  it("is true for an active subscription with the add-on, scoped by company and add-on code", async () => {
+    const { db, findUnique } = reader(active);
+    expect(await hasAnalyticsAddOn("company-a", db, now)).toBe(true);
+    const args = JSON.stringify(findUnique.mock.calls[0]);
+    expect(args).toContain('"where":{"companyId":"company-a"}');
+    expect(args).toContain('"code":"ANALYTICS"');
+  });
+
+  it.each([
+    ["no subscription", null],
+    ["no add-on", { ...active, addOns: [] }],
+    ["expired subscription", { ...active, status: "EXPIRED" }],
+    ["ended trial", { ...active, status: "TRIAL", trialEndsAt: new Date("2026-12-01T00:00:00.000Z") }],
+  ])("is false with %s", async (_name, value) => {
+    expect(await hasAnalyticsAddOn("company-a", reader(value).db, now)).toBe(false);
+  });
+});
+
+===== src\server\reports\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { createPrismaCurrencyRepo } from "@/server/currency/prisma-repos";
+import { getDeps } from "@/server/deps";
+import { hasAnalyticsAddOn } from "./addon-gate";
+import type { ReportsDeps } from "./ports";
+import { createPrismaReportsRepo } from "./prisma-repos";
+
+let cached: ReportsDeps | undefined;
+
+/** Built from the app-level deps because the view currency preference needs their key-value store. */
+export function getReportsDeps(): ReportsDeps {
+  if (cached !== undefined) return cached;
+  const base = getDeps();
+  cached = {
+    sessions: base.sessions,
+    users: base.users,
+    engine: base.engine,
+    now: base.now,
+    kv: base.kv,
+    repo: createPrismaReportsRepo(prisma),
+    rates: createPrismaCurrencyRepo(prisma),
+    hasAnalytics: (companyId) => hasAnalyticsAddOn(companyId),
+  };
+  return cached;
+}
+
+===== src\server\reports\ports.ts =====
+import type { ExpenseCategory, OrderStatus } from "@prisma/client";
+import type { CurrencyCode } from "@/lib/money";
+import type { GuardDeps } from "@/server/auth/guards";
+import type { CurrencyRepo } from "@/server/currency/ports";
+import type { KeyValueStore } from "@/server/kv";
+
+/** Half-open [from, to). */
+export interface Range {
+  from: Date;
+  to: Date;
+}
+
+/** Minor units per currency. A currency without an entry has no amount. */
+export type ByCurrency = Partial<Record<CurrencyCode, bigint>>;
+
+export interface CompanyInfo {
+  timezone: string;
+  baseCurrency: CurrencyCode;
+}
+
+export interface EntityCounts {
+  vehicles: number;
+  drivers: number;
+  clients: number;
+  orders: number;
+}
+
+export interface FleetCounts {
+  vehiclesTotal: number;
+  vehiclesBusy: number;
+  driversTotal: number;
+  driversBusy: number;
+}
+
+export interface OrderSnapshot {
+  activeTrips: number;
+  dueToday: number;
+  overdue: number;
+}
+
+export interface TripOrderRow {
+  id: string;
+  number: string;
+  status: OrderStatus;
+  clientName: string;
+  plannedPickupAt: Date;
+}
+
+export interface CategoryAmount {
+  category: ExpenseCategory;
+  currency: CurrencyCode;
+  amountMinor: bigint;
+}
+
+export interface ClientRevenue {
+  clientId: string;
+  name: string;
+  currency: CurrencyCode;
+  amountMinor: bigint;
+}
+
+export interface RouteCount {
+  originCity: string;
+  destinationCity: string;
+  count: number;
+}
+
+export interface DeliveryRow {
+  plannedDeliveryAt: Date;
+  actualDeliveryAt: Date;
+}
+
+/**
+ * READ-ONLY. Every method takes companyId first and only reads that company's rows.
+ * Revenue means invoice subtotals (before tax) of SENT, PARTIAL and PAID invoices by issue date.
+ */
+export interface ReportsRepo {
+  company(companyId: string): Promise<CompanyInfo | null>;
+  entityCounts(companyId: string): Promise<EntityCounts>;
+  fleet(companyId: string): Promise<FleetCounts>;
+  orderSnapshot(companyId: string, window: { now: Date; dayEnd: Date }): Promise<OrderSnapshot>;
+  ordersByStatus(companyId: string, range: Range): Promise<Array<{ status: OrderStatus; count: number }>>;
+  /** Orders that are not cancelled, by planned pickup. */
+  tripCount(companyId: string, range: Range): Promise<number>;
+  revenue(companyId: string, range: Range): Promise<ByCurrency>;
+  expenses(companyId: string, range: Range): Promise<ByCurrency>;
+  expensesByCategory(companyId: string, range: Range): Promise<CategoryAmount[]>;
+  /** Applied amounts of payments that are not voided, in the invoice's currency, by payment date. */
+  received(companyId: string, range: Range): Promise<ByCurrency>;
+  /** Open SENT and PARTIAL invoices minus what was applied to them, per currency. */
+  pending(companyId: string): Promise<ByCurrency>;
+  tripOrders(companyId: string, range: Range, limit: number, offset: number): Promise<{ items: TripOrderRow[]; total: number }>;
+  tripRevenue(companyId: string, orderIds: readonly string[]): Promise<Record<string, ByCurrency>>;
+  tripExpenses(companyId: string, orderIds: readonly string[]): Promise<Record<string, ByCurrency>>;
+  topClients(companyId: string, range: Range, limit: number): Promise<ClientRevenue[]>;
+  topRoutes(companyId: string, range: Range, limit: number): Promise<RouteCount[]>;
+  deliveries(companyId: string, range: Range, cap: number): Promise<{ rows: DeliveryRow[]; truncated: boolean }>;
+}
+
+export interface ReportsDeps extends GuardDeps {
+  readonly now: () => Date;
+  readonly repo: ReportsRepo;
+  /** Read-only: the rates and the view currency belong to the currency module. */
+  readonly rates: Pick<CurrencyRepo, "listRates">;
+  readonly kv: Pick<KeyValueStore, "get">;
+  hasAnalytics(companyId: string): Promise<boolean>;
+}
+
+===== tests\helpers\domain.ts =====
+import type { Currency, InvoiceStatus, OrderStatus, OrderType, Role, SubscriptionStatus } from "@prisma/client";
+import { normalizePlate } from "@/lib/plate";
+import { handleCreateClient, handleDeleteClient, handleGetClient, handleListClients, handleUpdateClient } from "@/server/clients/handlers";
+import type {
+  ActiveFilter,
+  ClientRecord,
+  DeleteResult,
+  DocumentOwner,
+  DomainDeps,
+  DriverRecord,
+  InvoiceDebtRow,
+  KindSummary,
+  ListQuery,
+  OrderSummary,
+  Page,
+  SubscriptionRecord,
+  VehicleKindRecord,
+  VehicleRecord,
+} from "@/server/domain/ports";
+import {
+  handleCreateDriver,
+  handleDeleteDriver,
+  handleGetDriver,
+  handleLinkableUsers,
+  handleListDrivers,
+  handleUpdateDriver,
+} from "@/server/drivers/handlers";
+import { ApiError, jsonResponse } from "@/server/http";
+import { handlePlanUsage } from "@/server/plans/handlers";
+import {
+  handleCreateVehicleKind,
+  handleDeleteVehicleKind,
+  handleListVehicleKinds,
+  handleUpdateVehicleKind,
+} from "@/server/vehicle-kinds/handlers";
+import { handleCreateVehicle, handleDeleteVehicle, handleGetVehicle, handleListVehicles, handleUpdateVehicle } from "@/server/vehicles/handlers";
+import { createTestWorld, jsonRequest, type RequestOptions, type TestWorld } from "./memory";
+
+export const DAY_MS = 86_400_000;
+export const TRIAL_PLAN = { code: "TRIAL", name: "Sinov", maxVehicles: 3, maxUsers: 3 };
+
+export async function json<T>(response: Response): Promise<T> {
+  return (await response.json()) as T;
+}
+
+interface StoredDocument {
+  id: string;
+  companyId: string;
+  vehicleId: string | null;
+  driverId: string | null;
+  clientId: string | null;
+  orderId: string | null;
+  title: string;
+  expiresAt: Date | null;
+  deletedAt: Date | null;
+}
+
+export interface DomainWorld {
+  world: TestWorld;
+  deps: DomainDeps;
+  call(method: string, path: string, options?: RequestOptions): Promise<Response>;
+  makeCompany(name: string, phone: string): Promise<{ companyId: string; ownerId: string; cookie: string }>;
+  login(companyId: string, role: Role, phone: string): Promise<{ userId: string; cookie: string }>;
+  setPlan(companyId: string, plan?: SubscriptionRecord["plan"], options?: { status?: SubscriptionStatus; trialEndsAt?: Date | null }): void;
+  clearSubscription(companyId: string): void;
+  markInUse(id: string): void;
+  addClient(companyId: string, name: string, overrides?: Partial<ClientRecord>): ClientRecord;
+  addKind(companyId: string, code: string, overrides?: Partial<VehicleKindRecord>): VehicleKindRecord;
+  addVehicle(companyId: string, kindId: string, plate: string, overrides?: Partial<VehicleRecord>): VehicleRecord;
+  addDriver(companyId: string, fullName: string, phone: string, overrides?: Partial<DriverRecord>): DriverRecord;
+  addInvoice(companyId: string, clientId: string, row: { currency: Currency; status: InvoiceStatus; totalMinor: bigint; paidMinor: bigint }): void;
+  addOrder(companyId: string, clientId: string, number: string): void;
+  addDocument(companyId: string, input: { vehicleId?: string; driverId?: string; title?: string; expiresAt: Date | null; deletedAt?: Date | null }): void;
+}
+
+const matches = (q: string | null, ...fields: Array<string | null>): boolean =>
+  q === null || fields.some((field) => field !== null && field.toLowerCase().includes(q.toLowerCase()));
+const activeOk = (status: ActiveFilter, isActive: boolean): boolean => status === "all" || (status === "active") === isActive;
+const pageOf = <T>(rows: T[], query: ListQuery): Page<T> => ({ items: rows.slice(query.offset, query.offset + query.limit), total: rows.length });
+const definedOnly = <T extends object>(patch: T): Partial<T> =>
+  Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) as Partial<T>;
+
+function own<T extends { companyId: string }>(map: Map<string, T>, companyId: string, id: string): T | null {
+  const row = map.get(id);
+  return row !== undefined && row.companyId === companyId ? row : null;
+}
+
+export function createDomainWorld(): DomainWorld {
+  const world = createTestWorld();
+  const now = world.deps.now;
+  let seq = 0;
+  const nextId = (prefix: string): string => {
+    seq += 1;
+    return `${prefix}_d${seq}`;
+  };
+  const inUse = new Set<string>();
+  const warnDays = new Map<string, number>();
+  const subscriptions = new Map<string, SubscriptionRecord>();
+  const clients = new Map<string, ClientRecord>();
+  const kinds = new Map<string, VehicleKindRecord>();
+  const vehicles = new Map<string, VehicleRecord>();
+  const drivers = new Map<string, DriverRecord>();
+  const invoices: Array<InvoiceDebtRow & { companyId: string }> = [];
+  const orders: Array<OrderSummary & { companyId: string; clientId: string }> = [];
+  const documents: StoredDocument[] = [];
+
+  const remove = <T extends { companyId: string }>(map: Map<string, T>, companyId: string, id: string): DeleteResult => {
+    if (own(map, companyId, id) === null) return "not_found";
+    if (inUse.has(id)) return "in_use";
+    map.delete(id);
+    return "deleted";
+  };
+  const kindSummary = (kindId: string): KindSummary => {
+    const kind = kinds.get(kindId);
+    if (kind === undefined) throw new Error(`unknown kind ${kindId}`);
+    return { id: kind.id, code: kind.code, name: kind.name, nameRu: kind.nameRu, nameEn: kind.nameEn };
+  };
+  const linkedUser = (userId: string | null): DriverRecord["user"] => {
+    const user = userId === null ? undefined : world.users.get(userId);
+    return user === undefined ? null : { id: user.id, fullName: user.fullName, phone: user.phone };
+  };
+  const companyVehicles = (companyId: string): VehicleRecord[] => [...vehicles.values()].filter((v) => v.companyId === companyId);
+  const companyDrivers = (companyId: string): DriverRecord[] => [...drivers.values()].filter((d) => d.companyId === companyId);
+
+  function assertVehicleUnique(companyId: string, plate: string | undefined, gps: string | null | undefined, selfId: string | null): void {
+    const others = companyVehicles(companyId).filter((v) => v.id !== selfId);
+    if (plate !== undefined && others.some((v) => v.plate === plate)) throw new ApiError(409, "PLATE_IN_USE");
+    if (gps !== undefined && gps !== null && others.some((v) => v.gpsDeviceId === gps)) throw new ApiError(409, "GPS_DEVICE_IN_USE");
+  }
+  function assertDriverUnique(companyId: string, phone: string | undefined, userId: string | null | undefined, selfId: string | null): void {
+    const others = companyDrivers(companyId).filter((d) => d.id !== selfId);
+    if (phone !== undefined && others.some((d) => d.phone === phone)) throw new ApiError(409, "PHONE_IN_USE");
+    if (userId !== undefined && userId !== null && others.some((d) => d.userId === userId)) throw new ApiError(409, "USER_ALREADY_LINKED");
+  }
+
+  const deps: DomainDeps = {
+    sessions: world.deps.sessions,
+    users: world.deps.users,
+    engine: world.deps.engine,
+    appUrl: world.deps.appUrl,
+    now,
+    clients: {
+      async list(companyId, query) {
+        const rows = [...clients.values()]
+          .filter((c) => c.companyId === companyId && activeOk(query.status, c.isActive) && matches(query.q, c.name, c.legalName, c.tin, c.phone, c.contactPerson))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        return pageOf(rows.map((c) => ({ ...c })), query);
+      },
+      async findById(companyId, id) {
+        const row = own(clients, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async create(companyId, input) {
+        if (input.tin !== null && [...clients.values()].some((c) => c.companyId === companyId && c.tin === input.tin)) {
+          throw new ApiError(409, "TIN_IN_USE");
+        }
+        const record: ClientRecord = { ...input, id: nextId("client"), companyId, createdAt: now(), updatedAt: now() };
+        clients.set(record.id, record);
+        return { ...record };
+      },
+      async update(companyId, id, patch) {
+        const row = own(clients, companyId, id);
+        if (row === null) return null;
+        if (patch.tin !== undefined && patch.tin !== null && [...clients.values()].some((c) => c.id !== id && c.companyId === companyId && c.tin === patch.tin)) {
+          throw new ApiError(409, "TIN_IN_USE");
+        }
+        Object.assign(row, definedOnly(patch));
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        return remove(clients, companyId, id);
+      },
+      async invoiceRows(companyId, ids) {
+        return invoices.filter((i) => i.companyId === companyId && ids.includes(i.clientId)).map(({ companyId: _ignored, ...row }) => row);
+      },
+      async recentOrders(companyId, clientId, limit) {
+        const rows = orders.filter((o) => o.companyId === companyId && o.clientId === clientId).reverse();
+        return { items: rows.slice(0, limit).map(({ companyId: _a, clientId: _b, ...order }) => order), total: rows.length };
+      },
+    },
+    vehicleKinds: {
+      async list(companyId, status) {
+        return [...kinds.values()]
+          .filter((k) => k.companyId === companyId && activeOk(status, k.isActive))
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+          .map((k) => ({ ...k }));
+      },
+      async findById(companyId, id) {
+        const row = own(kinds, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async create(companyId, input) {
+        if ([...kinds.values()].some((k) => k.companyId === companyId && k.code === input.code)) throw new ApiError(409, "CODE_IN_USE");
+        const record: VehicleKindRecord = { ...input, id: nextId("kind"), companyId, createdAt: now(), updatedAt: now() };
+        kinds.set(record.id, record);
+        return { ...record };
+      },
+      async update(companyId, id, patch) {
+        const row = own(kinds, companyId, id);
+        if (row === null) return null;
+        Object.assign(row, definedOnly(patch));
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        const row = own(kinds, companyId, id);
+        if (row !== null && [...vehicles.values()].some((v) => v.kindId === id)) return "in_use";
+        return remove(kinds, companyId, id);
+      },
+    },
+    vehicles: {
+      async list(companyId, query) {
+        const rows = companyVehicles(companyId)
+          .filter(
+            (v) =>
+              activeOk(query.status, v.isActive) &&
+              (query.kindId === null || v.kindId === query.kindId) &&
+              (query.q === null ||
+                (normalizePlate(query.q) !== "" && v.plate.includes(normalizePlate(query.q))) ||
+                matches(query.q, v.make, v.model, v.gpsDeviceId, v.vin)),
+          )
+          .sort((a, b) => a.plate.localeCompare(b.plate));
+        return pageOf(rows.map((v) => ({ ...v })), query);
+      },
+      async findById(companyId, id) {
+        const row = own(vehicles, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async createWithinLimit(companyId, input, maxActive) {
+        const used = companyVehicles(companyId).filter((v) => v.isActive).length;
+        if (maxActive !== null && input.isActive && used >= maxActive) return { ok: false, used };
+        assertVehicleUnique(companyId, input.plate, input.gpsDeviceId, null);
+        const record: VehicleRecord = { ...input, id: nextId("vehicle"), companyId, kind: kindSummary(input.kindId) };
+        vehicles.set(record.id, record);
+        return { ok: true, vehicle: { ...record } };
+      },
+      async update(companyId, id, patch) {
+        const row = own(vehicles, companyId, id);
+        if (row === null) return null;
+        assertVehicleUnique(companyId, patch.plate, patch.gpsDeviceId, id);
+        Object.assign(row, definedOnly(patch));
+        if (patch.kindId !== undefined) row.kind = kindSummary(patch.kindId);
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        return remove(vehicles, companyId, id);
+      },
+    },
+    drivers: {
+      async list(companyId, query) {
+        const rows = companyDrivers(companyId)
+          .filter((d) => activeOk(query.status, d.isActive) && matches(query.q, d.fullName, d.phone, d.licenseNumber))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName));
+        return pageOf(rows.map((d) => ({ ...d })), query);
+      },
+      async findById(companyId, id) {
+        const row = own(drivers, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async findByUserId(companyId, userId) {
+        const row = companyDrivers(companyId).find((d) => d.userId === userId);
+        return row === undefined ? null : { ...row };
+      },
+      async create(companyId, input) {
+        assertDriverUnique(companyId, input.phone, input.userId, null);
+        const record: DriverRecord = { ...input, id: nextId("driver"), companyId, user: linkedUser(input.userId) };
+        drivers.set(record.id, record);
+        return { ...record };
+      },
+      async update(companyId, id, patch) {
+        const row = own(drivers, companyId, id);
+        if (row === null) return null;
+        assertDriverUnique(companyId, patch.phone, patch.userId, id);
+        Object.assign(row, definedOnly(patch));
+        if (patch.userId !== undefined) row.user = linkedUser(patch.userId);
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        return remove(drivers, companyId, id);
+      },
+      async listLinkableUsers(companyId) {
+        const linked = new Set(companyDrivers(companyId).map((d) => d.userId));
+        return [...world.users.values()]
+          .filter((u) => u.companyId === companyId && u.role === "DRIVER" && u.status !== "BLOCKED" && !linked.has(u.id))
+          .map((u) => ({ id: u.id, fullName: u.fullName, phone: u.phone }));
+      },
+    },
+    documents: {
+      async earliestExpiryByOwner(companyId, owner: DocumentOwner, ids) {
+        const result = new Map<string, Date>();
+        for (const doc of documents) {
+          const ownerId = owner === "vehicle" ? doc.vehicleId : doc.driverId;
+          if (doc.companyId !== companyId || doc.deletedAt !== null || doc.expiresAt === null || ownerId === null || !ids.includes(ownerId)) continue;
+          const current = result.get(ownerId);
+          if (current === undefined || doc.expiresAt < current) result.set(ownerId, doc.expiresAt);
+        }
+        return result;
+      },
+      async warnDays(companyId) {
+        return warnDays.get(companyId) ?? 30;
+      },
+      async listExpiring(companyId, until) {
+        return documents
+          .flatMap((doc) =>
+            doc.companyId === companyId && doc.deletedAt === null && doc.expiresAt !== null && doc.expiresAt <= until
+              ? [{ id: doc.id, type: "OTHER" as const, title: doc.title, expiresAt: doc.expiresAt, vehicleId: doc.vehicleId, driverId: doc.driverId, clientId: doc.clientId, orderId: doc.orderId }]
+              : [],
+          )
+          .sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime());
+      },
+    },
+    plans: {
+      async subscription(companyId) {
+        return subscriptions.get(companyId) ?? null;
+      },
+      async countActiveVehicles(companyId) {
+        return companyVehicles(companyId).filter((v) => v.isActive).length;
+      },
+      async countSeatUsers(companyId) {
+        return [...world.users.values()].filter((u) => u.companyId === companyId && (u.status === "ACTIVE" || u.status === "PENDING")).length;
+      },
+    },
+  };
+
+  const dispatch = (
+    handlers: {
+      list: (r: Request, d: DomainDeps) => Promise<Response>;
+      create: (r: Request, d: DomainDeps) => Promise<Response>;
+      get?: (r: Request, d: DomainDeps, id: string) => Promise<Response>;
+      update: (r: Request, d: DomainDeps, id: string) => Promise<Response>;
+      remove: (r: Request, d: DomainDeps, id: string) => Promise<Response>;
+    },
+    method: string,
+    request: Request,
+    id: string | undefined,
+  ): Promise<Response> => {
+    if (id === undefined) return method === "GET" ? handlers.list(request, deps) : handlers.create(request, deps);
+    if (method === "GET" && handlers.get !== undefined) return handlers.get(request, deps, id);
+    if (method === "PATCH") return handlers.update(request, deps, id);
+    if (method === "DELETE") return handlers.remove(request, deps, id);
+    return Promise.resolve(jsonResponse({ error: { code: "METHOD_NOT_ALLOWED" } }, 405));
+  };
+
+  const setPlan: DomainWorld["setPlan"] = (companyId, plan = TRIAL_PLAN, options = {}) => {
+    const trialEndsAt = options.trialEndsAt === undefined ? new Date(now().getTime() + 14 * DAY_MS) : options.trialEndsAt;
+    subscriptions.set(companyId, {
+      status: options.status ?? "TRIAL",
+      trialEndsAt,
+      currentPeriodEnd: new Date(now().getTime() + 14 * DAY_MS),
+      plan,
+    });
+  };
+
+  return {
+    world,
+    deps,
+    async call(method, path, options = {}) {
+      const request = jsonRequest(method, path, options);
+      const [, , resource, id] = new URL(request.url).pathname.split("/");
+      const verb = method.toUpperCase();
+      switch (resource) {
+        case "clients":
+          return dispatch({ list: handleListClients, create: handleCreateClient, get: handleGetClient, update: handleUpdateClient, remove: handleDeleteClient }, verb, request, id);
+        case "vehicles":
+          return dispatch({ list: handleListVehicles, create: handleCreateVehicle, get: handleGetVehicle, update: handleUpdateVehicle, remove: handleDeleteVehicle }, verb, request, id);
+        case "vehicle-kinds":
+          return dispatch({ list: handleListVehicleKinds, create: handleCreateVehicleKind, update: handleUpdateVehicleKind, remove: handleDeleteVehicleKind }, verb, request, id);
+        case "drivers":
+          if (id === "linkable-users") return handleLinkableUsers(request, deps);
+          return dispatch({ list: handleListDrivers, create: handleCreateDriver, get: handleGetDriver, update: handleUpdateDriver, remove: handleDeleteDriver }, verb, request, id);
+        case "plans":
+          return handlePlanUsage(request, deps);
+        default:
+          throw new Error(`no route for ${path}`);
+      }
+    },
+    async makeCompany(name, phone) {
+      const { companyId, ownerId } = world.addCompany(name, phone);
+      setPlan(companyId);
+      return { companyId, ownerId, cookie: await world.cookieFor(ownerId) };
+    },
+    async login(companyId, role, phone) {
+      const user = world.addUser({ companyId, role, phone });
+      return { userId: user.id, cookie: await world.cookieFor(user.id) };
+    },
+    setPlan,
+    clearSubscription: (companyId) => {
+      subscriptions.delete(companyId);
+    },
+    markInUse: (id) => {
+      inUse.add(id);
+    },
+    addClient(companyId, name, overrides = {}) {
+      const record: ClientRecord = {
+        id: nextId("client"), companyId, name, legalName: null, tin: null, contactPerson: null, phone: null, email: null,
+        address: null, city: null, country: "UZ", notes: null, isActive: true, createdAt: now(), updatedAt: now(), ...overrides,
+      };
+      clients.set(record.id, record);
+      return record;
+    },
+    addKind(companyId, code, overrides = {}) {
+
+===== tests\helpers\memory.ts =====
+import type { Role, UserStatus } from "@prisma/client";
+import { SESSION_COOKIE } from "@/lib/auth-paths";
+import { buildDefaultPermissionRows } from "@/lib/defaults";
+import { createSessionStore } from "@/server/auth/session";
+import type { EmailMessage } from "@/server/email/provider";
+import { ApiError } from "@/server/http";
+import { createMemoryKv } from "@/server/kv";
+import { createPermissionEngine } from "@/server/permissions/engine";
+import type { AppDeps, AuditEntry, PermissionCell, UserRecord } from "@/server/ports";
+
+export const APP_URL = "http://localhost:3000";
+export const TEST_SECRET = "test-secret-for-hmac-0123456789-abcdef";
+
+export type StoredUser = UserRecord & { inviteTokenHash: string | null };
+
+export interface TestWorld {
+  readonly deps: AppDeps;
+  readonly clock: { value: number };
+  readonly users: Map<string, StoredUser>;
+  readonly permissionCells: Map<string, PermissionCell[]>;
+  readonly auditLog: AuditEntry[];
+  readonly smsOutbox: Array<{ phone: string; code: string }>;
+  readonly smsState: { fail: boolean };
+  readonly emailOutbox: EmailMessage[];
+  readonly provisioned: Array<{ companyId: string; ownerId: string; name: string }>;
+  addCompany(name: string, ownerPhone: string): { companyId: string; ownerId: string };
+  addUser(input: {
+    companyId: string | null;
+    role: Role;
+    phone: string | null;
+    email?: string | null;
+    status?: UserStatus;
+    fullName?: string;
+  }): UserRecord;
+  cookieFor(userId: string): Promise<string>;
+  lastCode(phone: string): string;
+}
+
+function toRecord(user: StoredUser): UserRecord {
+  return {
+    id: user.id,
+    companyId: user.companyId,
+    role: user.role,
+    status: user.status,
+    fullName: user.fullName,
+    phone: user.phone,
+    email: user.email,
+    locale: user.locale,
+    inviteExpiresAt: user.inviteExpiresAt,
+  };
+}
+
+export function createTestWorld(): TestWorld {
+  const clock = { value: Date.UTC(2026, 10, 25, 12, 0, 0) };
+  const now = (): Date => new Date(clock.value);
+  const kv = createMemoryKv(() => clock.value);
+  const users = new Map<string, StoredUser>();
+  const companyNames = new Map<string, string>();
+  const permissionCells = new Map<string, PermissionCell[]>();
+  const auditLog: AuditEntry[] = [];
+  const smsOutbox: Array<{ phone: string; code: string }> = [];
+  const smsState = { fail: false };
+  const emailOutbox: EmailMessage[] = [];
+  const provisioned: Array<{ companyId: string; ownerId: string; name: string }> = [];
+  let counter = 0;
+  const nextId = (prefix: string): string => {
+    counter += 1;
+    return `${prefix}_${counter}`;
+  };
+
+  const requireUser = (id: string): StoredUser => {
+    const user = users.get(id);
+    if (user === undefined) throw new ApiError(404, "NOT_FOUND");
+    return user;
+  };
+  const findWhere = (predicate: (user: StoredUser) => boolean): UserRecord | null => {
+    for (const user of users.values()) if (predicate(user)) return toRecord(user);
+    return null;
+  };
+
+  const userRepo: AppDeps["users"] = {
+    async findById(id) {
+      const user = users.get(id);
+      return user === undefined ? null : toRecord(user);
+    },
+    async findByPhone(phone) {
+      return findWhere((user) => user.phone === phone);
+    },
+    async findByEmail(email) {
+      return findWhere((user) => user.email === email);
+    },
+    async findByInviteTokenHash(tokenHash) {
+      return findWhere((user) => user.inviteTokenHash === tokenHash);
+    },
+    async listByCompany(companyId) {
+      return [...users.values()].filter((user) => user.companyId === companyId).map(toRecord);
+    },
+    async createInvite(input) {
+      for (const user of users.values()) {
+        if (input.phone !== null && user.phone === input.phone) throw new ApiError(409, "PHONE_IN_USE");
+        if (input.email !== null && user.email === input.email) throw new ApiError(409, "EMAIL_IN_USE");
+      }
+      const stored: StoredUser = {
+        id: nextId("user"),
+        companyId: input.companyId,
+        role: input.role,
+        status: "PENDING",
+        fullName: input.fullName,
+        phone: input.phone,
+        email: input.email,
+        locale: "uz",
+        inviteExpiresAt: input.expiresAt,
+        inviteTokenHash: input.tokenHash,
+      };
+      users.set(stored.id, stored);
+      return toRecord(stored);
+    },
+    async refreshInvite(companyId, userId, input) {
+      const user = users.get(userId);
+      if (user === undefined || user.companyId !== companyId || user.status !== "PENDING") {
+        throw new ApiError(409, "INVITE_NOT_REFRESHABLE");
+      }
+      user.role = input.role;
+      user.fullName = input.fullName;
+      user.inviteTokenHash = input.tokenHash;
+      user.inviteExpiresAt = input.expiresAt;
+      return toRecord(user);
+    },
+    async completeLogin(userId, options) {
+      const user = requireUser(userId);
+      if (user.status === "BLOCKED") throw new ApiError(403, "USER_BLOCKED");
+      user.status = "ACTIVE";
+      user.inviteTokenHash = null;
+      user.inviteExpiresAt = null;
+      if (options.phone !== undefined) user.phone = options.phone;
+      return toRecord(user);
+    },
+    async setLocale(userId, locale) {
+      requireUser(userId).locale = locale;
+    },
+  };
+
+  const permissionRepo: AppDeps["permissions"] = {
+    async listByCompany(companyId) {
+      return (permissionCells.get(companyId) ?? []).map((cell) => ({ ...cell }));
+    },
+    async applyChanges(companyId, changes, audit) {
+      const cells = permissionCells.get(companyId) ?? [];
+      for (const change of changes) {
+        const cell = cells.find((c) => c.role === change.role && c.area === change.area && c.action === change.action);
+        if (cell === undefined) cells.push({ ...change });
+        else cell.allowed = change.allowed;
+      }
+      permissionCells.set(companyId, cells);
+      auditLog.push(audit);
+    },
+  };
+
+  const companyRepo: AppDeps["companies"] = {
+    async createWithOwner(input) {
+      for (const user of users.values()) if (user.phone === input.phone) throw new ApiError(409, "PHONE_IN_USE");
+      const companyId = nextId("company");
+      const ownerId = nextId("user");
+      companyNames.set(companyId, input.companyName);
+      permissionCells.set(
+        companyId,
+        buildDefaultPermissionRows(companyId).map(({ role, area, action, allowed }) => ({ role, area, action, allowed })),
+      );
+      const stored: StoredUser = {
+        id: ownerId,
+        companyId,
+        role: "OWNER",
+        status: "ACTIVE",
+        fullName: input.fullName,
+        phone: input.phone,
+        email: null,
+        locale: input.locale,
+        inviteExpiresAt: null,
+        inviteTokenHash: null,
+      };
+      users.set(ownerId, stored);
+      provisioned.push({ companyId, ownerId, name: input.companyName });
+      return { company: { id: companyId, name: input.companyName }, user: toRecord(stored) };
+    },
+    async findById(companyId) {
+      const name = companyNames.get(companyId);
+      return name === undefined ? null : { id: companyId, name, baseCurrency: "UZS" };
+    },
+  };
+
+  const sessions = createSessionStore({ kv, now });
+  const deps: AppDeps = {
+    kv,
+    users: userRepo,
+    companies: companyRepo,
+    permissions: permissionRepo,
+    audit: {
+      async write(entry) {
+        auditLog.push(entry);
+      },
+    },
+    sessions,
+    engine: createPermissionEngine({ kv, repo: permissionRepo }),
+    sms: {
+      name: "stub",
+      async sendOtp(phone, code) {
+        if (smsState.fail) return { ok: false, reason: "TEST_FAILURE" };
+        smsOutbox.push({ phone, code });
+        return { ok: true };
+      },
+    },
+    email: {
+      name: "stub",
+      async send(message) {
+        emailOutbox.push(message);
+        return { ok: true };
+      },
+    },
+    secret: TEST_SECRET,
+    appUrl: APP_URL,
+    isProduction: false,
+    now,
+  };
+
+  return {
+    deps,
+    clock,
+    users,
+    permissionCells,
+    auditLog,
+    smsOutbox,
+    smsState,
+    emailOutbox,
+    provisioned,
+    addCompany(name, ownerPhone) {
+      const companyId = nextId("company");
+      companyNames.set(companyId, name);
+      permissionCells.set(
+        companyId,
+        buildDefaultPermissionRows(companyId).map(({ role, area, action, allowed }) => ({ role, area, action, allowed })),
+      );
+      const owner = this.addUser({ companyId, role: "OWNER", phone: ownerPhone, fullName: `${name} owner` });
+      return { companyId, ownerId: owner.id };
+    },
+    addUser(input) {
+      const stored: StoredUser = {
+        id: nextId("user"),
+        companyId: input.companyId,
+        role: input.role,
+        status: input.status ?? "ACTIVE",
+        fullName: input.fullName ?? `${input.role} user`,
+        phone: input.phone,
+        email: input.email ?? null,
+        locale: "uz",
+        inviteExpiresAt: null,
+        inviteTokenHash: null,
+      };
+      users.set(stored.id, stored);
+      return toRecord(stored);
+    },
+    async cookieFor(userId) {
+      const { token } = await sessions.create(userId);
+      return `${SESSION_COOKIE}=${token}`;
+    },
+    lastCode(phone) {
+      const sent = [...smsOutbox].reverse().find((entry) => entry.phone === phone);
+      if (sent === undefined) throw new Error(`no SMS sent to ${phone}`);
+      return sent.code;
+    },
+  };
+}
+
+export interface RequestOptions {
+  body?: unknown;
+  cookie?: string;
+  ip?: string;
+  origin?: string | null;
+  contentType?: string;
+}
+
+export function jsonRequest(method: string, path: string, options: RequestOptions = {}): Request {
+  const headers = new Headers();
+  if (options.body !== undefined) headers.set("content-type", options.contentType ?? "application/json");
+  if (options.cookie !== undefined) headers.set("cookie", options.cookie);
+  if (options.ip !== undefined) headers.set("x-forwarded-for", options.ip);
+  if (method !== "GET" && options.origin !== null) headers.set("origin", options.origin ?? APP_URL);
+  return new Request(`${APP_URL}${path}`, {
+    method,
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+}
+
+export async function bodyOf(response: Response): Promise<Record<string, unknown>> {
+  return (await response.json()) as Record<string, unknown>;
+}
+
+export function cookieFromResponse(response: Response, name: string): string | null {
+  for (const header of response.headers.getSetCookie()) {
+    if (header.startsWith(`${name}=`)) {
+      const pair = header.split(";")[0] ?? "";
+      return pair.slice(name.length + 1) === "" ? null : pair;
+    }
+  }
+  return null;
+}
+
+===== src\server\notifications\testing.ts =====
+import type { NotificationChannel, Role } from "@prisma/client";
+import type { AppLocale } from "@/lib/i18n/locales";
+import { SESSION_COOKIE } from "@/server/auth/session";
+import type { PermissionEngine } from "@/server/permissions/engine";
+import type { UserRecord, UserRepo } from "@/server/ports";
+import { createStubPushProvider } from "@/server/push/stub";
+import { createStubTelegramProvider } from "@/server/telegram/stub";
+import type { NewSmsLog, NotificationDeps, NotificationRepo } from "./ports";
+import type { PreferenceRow } from "./preferences";
+import { createMemoryLimiter } from "./rate-limit";
+import { createStubEmailSender, createStubSmsSender } from "./senders";
+
+export const NOW = new Date("2026-12-07T05:00:00.000Z");
+export const APP_URL = "http://localhost:3000";
+
+interface StoredNotification {
+  id: string;
+  companyId: string;
+  userId: string;
+  type: string;
+  title: string;
+  body: string;
+  data: unknown;
+  readAt: Date | null;
+  createdAt: Date;
+}
+
+interface StoredPreference extends PreferenceRow {
+  companyId: string;
+  userId: string;
+}
+
+interface StoredPush {
+  id: string;
+  companyId: string;
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+export function createNotifyWorld(options: { limit?: number } = {}) {
+  const clock = { now: NOW };
+  const user = (
+    id: string,
+    companyId: string,
+    role: Role,
+    locale: AppLocale,
+    extra: Partial<UserRecord> = {},
+  ): UserRecord => ({
+    id,
+    companyId,
+    role,
+    status: "ACTIVE",
+    fullName: id,
+    phone: null,
+    email: null,
+    locale,
+    inviteExpiresAt: null,
+    ...extra,
+  });
+  const users: UserRecord[] = [
+    user("owner-a", "company-a", "OWNER", "uz", { phone: "+998901000001", email: "owner-a@example.test" }),
+    user("manager-a", "company-a", "MANAGER", "ru", { phone: "+998901000002" }),
+    user("dispatcher-a", "company-a", "DISPATCHER", "en", { phone: "+998901000003", email: "dispatcher-a@example.test" }),
+    user("accountant-a", "company-a", "ACCOUNTANT", "uz"),
+    user("driver-a", "company-a", "DRIVER", "uz", { phone: "+998901000004" }),
+    user("blocked-a", "company-a", "DISPATCHER", "uz", { status: "BLOCKED", phone: "+998901000005" }),
+    user("owner-b", "company-b", "OWNER", "uz", { phone: "+998902000001" }),
+  ];
+
+  const notifications: StoredNotification[] = [];
+  const smsLogs: Array<NewSmsLog & { companyId: string }> = [];
+  const prefs: StoredPreference[] = [];
+  const pushSubs: StoredPush[] = [];
+  const chats = new Map<string, string>(); // "companyId|userId" -> chatId
+  const denied = new Set<string>(); // "ROLE|AREA"
+
+  const repo: NotificationRepo = {
+    async create(companyId, input) {
+      notifications.push({
+        id: `n-${notifications.length + 1}`,
+        companyId,
+        userId: input.userId,
+        type: input.type,
+        title: input.title,
+        body: input.body,
+        data: input.data,
+        readAt: null,
+        createdAt: new Date(clock.now.getTime() + notifications.length),
+      });
+    },
+    async list(companyId, userId, query) {
+      return notifications
+        .filter(
+          (item) =>
+            item.companyId === companyId &&
+            item.userId === userId &&
+            (!query.unreadOnly || item.readAt === null) &&
+            (query.before === null || item.createdAt < query.before),
+        )
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, query.limit)
+        .map((item) => ({
+          id: item.id,
+          type: item.type,
+          title: item.title,
+          body: item.body,
+          data: item.data,
+          readAt: item.readAt,
+          createdAt: item.createdAt,
+        }));
+    },
+    async unreadCount(companyId, userId) {
+      return notifications.filter((item) => item.companyId === companyId && item.userId === userId && item.readAt === null)
+        .length;
+    },
+    async markRead(companyId, userId, ids, now) {
+      const mine = notifications.filter(
+        (item) => item.companyId === companyId && item.userId === userId && item.readAt === null && ids.includes(item.id),
+      );
+      for (const item of mine) item.readAt = now;
+      return mine.length;
+    },
+    async markAllRead(companyId, userId, now) {
+      const mine = notifications.filter(
+        (item) => item.companyId === companyId && item.userId === userId && item.readAt === null,
+      );
+      for (const item of mine) item.readAt = now;
+      return mine.length;
+    },
+    async preferences(companyId, userId) {
+      return prefs
+        .filter((item) => item.companyId === companyId && item.userId === userId)
+        .map((item) => ({ channel: item.channel, enabled: item.enabled }));
+    },
+    async setPreference(companyId, userId, channel, enabled) {
+      const found = prefs.find((item) => item.companyId === companyId && item.userId === userId && item.channel === channel);
+      if (found === undefined) prefs.push({ companyId, userId, channel, enabled });
+      else found.enabled = enabled;
+    },
+    async logSms(companyId, entry) {
+      smsLogs.push({ ...entry, companyId });
+    },
+    async pushSubscriptions(companyId, userId) {
+      return pushSubs
+        .filter((item) => item.companyId === companyId && item.userId === userId)
+        .map((item) => ({ id: item.id, endpoint: item.endpoint, p256dh: item.p256dh, auth: item.auth }));
+    },
+    async addPushSubscription(companyId, userId, input, max) {
+      const mine = pushSubs.filter((item) => item.companyId === companyId && item.userId === userId);
+      const existing = mine.find((item) => item.endpoint === input.endpoint);
+      if (existing !== undefined) {
+        existing.p256dh = input.p256dh;
+        existing.auth = input.auth;
+        return "OK";
+      }
+      if (mine.length >= max) return "LIMIT";
+      pushSubs.push({ id: `p-${pushSubs.length + 1}`, companyId, userId, ...input });
+      return "OK";
+    },
+    async removePushSubscription(companyId, userId, endpoint) {
+      const before = pushSubs.length;
+      const kept = pushSubs.filter(
+        (item) => !(item.companyId === companyId && item.userId === userId && item.endpoint === endpoint),
+      );
+      pushSubs.splice(0, pushSubs.length, ...kept);
+      return before - pushSubs.length;
+    },
+    async removePushSubscriptionById(companyId, id) {
+      const kept = pushSubs.filter((item) => !(item.companyId === companyId && item.id === id));
+      pushSubs.splice(0, pushSubs.length, ...kept);
+    },
+    async telegramChat(companyId, userId) {
+      return chats.get(`${companyId}|${userId}`) ?? null;
+    },
+  };
+
+  const sms = createStubSmsSender();
+  const email = createStubEmailSender();
+  const push = createStubPushProvider();
+  const telegram = createStubTelegramProvider();
+
+  const deps: NotificationDeps = {
+    appUrl: APP_URL,
+    now: () => clock.now,
+    repo,
+    sms,
+    email,
+    push,
+    telegram,
+    limiter: createMemoryLimiter(options.limit ?? 1000, undefined, () => clock.now.getTime()),
+    sessions: {
+      create: async (userId) => ({ token: userId, expiresAt: NOW }),
+      read: async (token) => (users.some((item) => item.id === token) ? { userId: token } : null),
+      destroy: async () => {},
+    },
+    users: {
+      findById: async (id: string) => users.find((item) => item.id === id) ?? null,
+      listByCompany: async (companyId: string) => users.filter((item) => item.companyId === companyId),
+    } as unknown as UserRepo,
+    engine: {
+      can: async (_companyId: string, role: Role, area: string) => !denied.has(`${role}|${area}`),
+    } as unknown as PermissionEngine,
+  };
+
+  return { deps, users, notifications, smsLogs, prefs, pushSubs, chats, denied, clock, sms, email, push, telegram };
+}
+
+export type NotifyWorld = ReturnType<typeof createNotifyWorld>;
+
+export function pref(userId: string, channel: NotificationChannel, enabled: boolean, companyId = "company-a") {
+  return { companyId, userId, channel, enabled };
+}
+
+export function sessionRequest(userId: string, path: string, init: { method?: string; body?: unknown } = {}): Request {
+  return new Request(`${APP_URL}${path}`, {
+    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+    headers: { cookie: `${SESSION_COOKIE}=${userId}`, origin: APP_URL, "content-type": "application/json" },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+}
+
+===== src\app\(app)\layout.tsx =====
+import { cookies } from "next/headers";
+import type { ReactNode } from "react";
+import { LocaleSwitcher } from "@/components/locale-switcher";
+import { LogoutButton } from "@/components/app/logout-button";
+import { NavLinks } from "@/components/app/nav-links";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { appMessages } from "@/lib/i18n/app-messages";
+import { LOCALE_COOKIE, createTranslator, resolveLocale } from "@/lib/i18n";
+
+export default async function AppLayout({ children }: Readonly<{ children: ReactNode }>) {
+  const store = await cookies();
+  const locale = resolveLocale(store.get(LOCALE_COOKIE)?.value);
+  const t = createTranslator(locale);
+  const m = appMessages[locale];
+
+  return (
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-40 border-b border-line bg-bg/90 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+          <a href="/" className="flex items-center gap-2 font-semibold tracking-tight">
+            <span aria-hidden="true" className="grid h-8 w-8 place-items-center rounded-md bg-road text-sm font-bold text-road-dash">
+              {t("app.name").charAt(0)}
+            </span>
+            <span>{t("app.name")}</span>
+          </a>
+          <div className="flex items-center gap-2">
+            <LocaleSwitcher
+              current={locale}
+              groupLabel={t("locale.group")}
+              names={{ uz: t("locale.uz"), ru: t("locale.ru"), en: t("locale.en") }}
+            />
+            <ThemeToggle
+              groupLabel={t("theme.group")}
+              labels={{ light: t("theme.light"), dark: t("theme.dark"), system: t("theme.system") }}
+            />
+            <LogoutButton label={m["shell.logout"]} />
+          </div>
+          <div className="w-full">
+            <NavLinks
+              label={m["shell.nav"]}
+              items={[
+                { href: "/clients", label: m["nav.clients"] },
+                { href: "/vehicles", label: m["nav.vehicles"] },
+                { href: "/drivers", label: m["nav.drivers"] },
+              ]}
+            />
+          </div>
+        </div>
+      </header>
+      <main className="mx-auto max-w-6xl space-y-5 px-4 py-6">{children}</main>
+    </div>
+  );
+}
+
+===== src\server\domain\http.ts =====
+import { z } from "zod";
+import { ApiError } from "@/server/http";
+import type { DeleteResult, ListQuery } from "./ports";
+
+export const notFound = (): ApiError => new ApiError(404, "NOT_FOUND");
+
+/** A malformed id can never match a record, so it is simply "not found". */
+export function parseId(value: string): string {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw notFound();
+  return value;
+}
+
+export function assertDeleted(result: DeleteResult): void {
+  if (result === "not_found") throw notFound();
+  if (result === "in_use") throw new ApiError(409, "IN_USE");
+}
+
+const listSchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  status: z.enum(["active", "archived", "all"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).max(100_000).optional(),
+});
+
+export function parseListQuery(request: Request): ListQuery {
+  const params = new URL(request.url).searchParams;
+  const parsed = listSchema.parse({
+    q: params.get("q") ?? undefined,
+    status: params.get("status") ?? undefined,
+    limit: params.get("limit") ?? undefined,
+    offset: params.get("offset") ?? undefined,
+  });
+  return {
+    q: parsed.q === undefined || parsed.q === "" ? null : parsed.q,
+    status: parsed.status ?? "active",
+    limit: parsed.limit ?? 50,
+    offset: parsed.offset ?? 0,
+  };
+}
+
+export function parseOptionalId(request: Request, name: string): string | null {
+  const value = new URL(request.url).searchParams.get(name);
+  if (value === null || value === "") return null;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw new ApiError(400, "VALIDATION_FAILED");
+  return value;
+}
+
+===== src\server\vehicles\handlers.ts =====
+import { requirePermission } from "@/server/auth/guards";
+import { parseId, parseListQuery, parseOptionalId } from "@/server/domain/http";
+import type { DomainDeps } from "@/server/domain/ports";
+import { assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
+import { createVehicleSchema, updateVehicleSchema } from "./schema";
+import { createVehicle, deleteVehicle, getVehicle, listVehicles, updateVehicle, type VehicleView } from "./service";
+
+export function expiryJson(expiry: VehicleView["expiry"]) {
+  return {
+    status: expiry.status,
+    daysLeft: expiry.daysLeft,
+    nextExpiresAt: expiry.nextExpiresAt === null ? null : expiry.nextExpiresAt.toISOString().slice(0, 10),
+  };
+}
+
+function vehicleJson({ vehicle, expiry }: VehicleView) {
+  return {
+    id: vehicle.id,
+    plate: vehicle.plate,
+    kindId: vehicle.kindId,
+    kind: vehicle.kind,
+    make: vehicle.make,
+    model: vehicle.model,
+    year: vehicle.year,
+    vin: vehicle.vin,
+    capacityKg: vehicle.capacityKg,
+    capacityVolumeM3: vehicle.capacityVolumeM3,
+    odometerKm: vehicle.odometerKm,
+    gpsDeviceId: vehicle.gpsDeviceId,
+    isActive: vehicle.isActive,
+    notes: vehicle.notes,
+    expiry: expiryJson(expiry),
+  };
+}
+
+export function handleListVehicles(request: Request, deps: DomainDeps): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requirePermission("VEHICLES", "VIEW")(request, deps);
+    const query = { ...parseListQuery(request), kindId: parseOptionalId(request, "kindId") };
+    const page = await listVehicles(deps, ctx.companyId, query);
+    return jsonResponse({ items: page.items.map(vehicleJson), total: page.total });
+  });
+}
+
+export function handleGetVehicle(request: Request, deps: DomainDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requirePermission("VEHICLES", "VIEW")(request, deps);
+    return jsonResponse({ vehicle: vehicleJson(await getVehicle(deps, ctx.companyId, parseId(id))) });
+  });
+}
+
+export function handleCreateVehicle(request: Request, deps: DomainDeps): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requirePermission("VEHICLES", "EDIT")(request, deps);
+    const body = await readJson(request, createVehicleSchema);
+    return jsonResponse({ vehicle: vehicleJson(await createVehicle(deps, ctx.companyId, body)) }, 201);
+  });
+}
+
+export function handleUpdateVehicle(request: Request, deps: DomainDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requirePermission("VEHICLES", "EDIT")(request, deps);
+    const recordId = parseId(id);
+    const patch = await readJson(request, updateVehicleSchema);
+    return jsonResponse({ vehicle: vehicleJson(await updateVehicle(deps, ctx.companyId, recordId, patch)) });
+  });
+}
+
+export function handleDeleteVehicle(request: Request, deps: DomainDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requirePermission("VEHICLES", "DELETE")(request, deps);
+    await deleteVehicle(deps, ctx.companyId, parseId(id));
+    return jsonResponse({ ok: true });
+  });
+}
+
+===== src\server\vehicles\schema.ts =====
+import { z } from "zod";
+import { isValidPlate, normalizePlate } from "@/lib/plate";
+import { hasKeys, idField, optionalText } from "@/server/domain/fields";
+
+const plateField = z.string().trim().max(32).transform(normalizePlate).refine(isValidPlate, { message: "INVALID_PLATE" });
+
+const vinField = z
+  .string()
+  .trim()
+  .max(17)
+  .refine((value) => value === "" || /^[A-HJ-NPR-Z0-9]{17}$/i.test(value), { message: "INVALID_VIN" })
+  .transform((value) => (value === "" ? null : value.toUpperCase()))
+  .nullable();
+
+const gpsField = z
+  .string()
+  .trim()
+  .max(64)
+  .refine((value) => !/\s/.test(value), { message: "INVALID_GPS_DEVICE" })
+  .transform((value) => (value === "" ? null : value))
+  .nullable();
+
+const yearField = z
+  .number()
+  .int()
+  .min(1950)
+  .refine((value) => value <= new Date().getUTCFullYear() + 1, { message: "INVALID_YEAR" })
+  .nullable();
+
+const volumeField = z
+  .number()
+  .min(0)
+  .max(500)
+  .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-6, { message: "INVALID_VOLUME" })
+  .nullable();
+
+const shape = {
+  kindId: idField,
+  plate: plateField,
+  make: optionalText(60).optional(),
+  model: optionalText(60).optional(),
+  year: yearField.optional(),
+  vin: vinField.optional(),
+  capacityKg: z.number().int().min(1).max(100_000),
+  capacityVolumeM3: volumeField.optional(),
+  odometerKm: z.number().int().min(0).max(5_000_000).optional(),
+  gpsDeviceId: gpsField.optional(),
+  notes: optionalText(2000).optional(),
+  isActive: z.boolean().optional(),
+};
+
+export const createVehicleSchema = z.object(shape).strict();
+export const updateVehicleSchema = z.object(shape).partial().strict().refine(hasKeys, { message: "EMPTY_PATCH" });
+
+export type CreateVehicleBody = z.infer<typeof createVehicleSchema>;
+export type UpdateVehicleBody = z.infer<typeof updateVehicleSchema>;
+
+===== src\server\vehicles\service.ts =====
+import { loadExpirySummaries, NO_EXPIRY, type ExpirySummary } from "@/server/documents/expiry";
+import { assertDeleted, notFound } from "@/server/domain/http";
+import type { DomainDeps, Page, VehicleInput, VehicleListQuery, VehicleRecord } from "@/server/domain/ports";
+import { ApiError } from "@/server/http";
+import { checkCanCreate, limitReachedError } from "@/server/plans/limits";
+import type { CreateVehicleBody, UpdateVehicleBody } from "./schema";
+
+export interface VehicleView {
+  vehicle: VehicleRecord;
+  expiry: ExpirySummary;
+}
+
+async function withExpiry(deps: DomainDeps, companyId: string, vehicles: VehicleRecord[]): Promise<VehicleView[]> {
+  const summaries = await loadExpirySummaries(deps, companyId, "vehicle", vehicles.map((vehicle) => vehicle.id));
+  return vehicles.map((vehicle) => ({ vehicle, expiry: summaries.get(vehicle.id) ?? NO_EXPIRY }));
+}
+
+async function viewOf(deps: DomainDeps, companyId: string, vehicle: VehicleRecord): Promise<VehicleView> {
+  const [view] = await withExpiry(deps, companyId, [vehicle]);
+  if (view === undefined) throw new Error("expiry lookup returned nothing");
+  return view;
+}
+
+/** The kind must exist in this company (404 otherwise, same as a missing one) and still be active. */
+async function assertUsableKind(deps: DomainDeps, companyId: string, kindId: string): Promise<void> {
+  const kind = await deps.vehicleKinds.findById(companyId, kindId);
+  if (kind === null) throw new ApiError(404, "KIND_NOT_FOUND");
+  if (!kind.isActive) throw new ApiError(400, "KIND_INACTIVE");
+}
+
+export function toVehicleInput(body: CreateVehicleBody): VehicleInput {
+  return {
+    kindId: body.kindId,
+    plate: body.plate,
+    make: body.make ?? null,
+    model: body.model ?? null,
+    year: body.year ?? null,
+    vin: body.vin ?? null,
+    capacityKg: body.capacityKg,
+    capacityVolumeM3: body.capacityVolumeM3 ?? null,
+    odometerKm: body.odometerKm ?? 0,
+    gpsDeviceId: body.gpsDeviceId ?? null,
+    isActive: body.isActive ?? true,
+    notes: body.notes ?? null,
+  };
+}
+
+export async function listVehicles(
+  deps: DomainDeps,
+  companyId: string,
+  query: VehicleListQuery,
+): Promise<Page<VehicleView>> {
+  const page = await deps.vehicles.list(companyId, query);
+  return { items: await withExpiry(deps, companyId, page.items), total: page.total };
+}
+
+export async function getVehicle(deps: DomainDeps, companyId: string, id: string): Promise<VehicleView> {
+  const vehicle = await deps.vehicles.findById(companyId, id);
+  if (vehicle === null) throw notFound();
+  return viewOf(deps, companyId, vehicle);
+}
+
+export async function createVehicle(deps: DomainDeps, companyId: string, body: CreateVehicleBody): Promise<VehicleView> {
+  const usage = await checkCanCreate(deps.plans, companyId, "vehicles", deps.now());
+  await assertUsableKind(deps, companyId, body.kindId);
+  const result = await deps.vehicles.createWithinLimit(companyId, toVehicleInput(body), usage.vehicles.max);
+  if (!result.ok) throw limitReachedError("vehicles", result.used, usage.vehicles.max, usage.plan.code);
+  return viewOf(deps, companyId, result.vehicle);
+}
+
+export async function updateVehicle(
+  deps: DomainDeps,
+  companyId: string,
+  id: string,
+  patch: UpdateVehicleBody,
+): Promise<VehicleView> {
+  const existing = await deps.vehicles.findById(companyId, id);
+  if (existing === null) throw notFound();
+  if (patch.kindId !== undefined && patch.kindId !== existing.kindId) {
+    await assertUsableKind(deps, companyId, patch.kindId);
+  }
+  // Bringing an archived vehicle back uses a seat again. (Plain pre-check: archive/restore races are not guarded.)
+  if (patch.isActive === true && !existing.isActive) {
+    await checkCanCreate(deps.plans, companyId, "vehicles", deps.now());
+  }
+  const updated = await deps.vehicles.update(companyId, id, patch);
+  if (updated === null) throw notFound();
+  return viewOf(deps, companyId, updated);
+}
+
+export async function deleteVehicle(deps: DomainDeps, companyId: string, id: string): Promise<void> {
+  assertDeleted(await deps.vehicles.delete(companyId, id));
+}
+
+===== src\server\drivers\handlers.ts =====
+import { requirePermission } from "@/server/auth/guards";
+import { isoDay } from "@/server/domain/fields";
+import { parseId, parseListQuery } from "@/server/domain/http";
+import type { DomainDeps } from "@/server/domain/ports";
+import { assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
+import { expiryJson } from "@/server/vehicles/handlers";
+import { createDriverSchema, updateDriverSchema } from "./schema";
+import {
+  createDriver,
+  deleteDriver,
+  getDriver,
+  listDrivers,
+  listLinkableUsers,
+  updateDriver,
+  type DriverView,
+} from "./service";
+
+function driverJson({ driver, expiry }: DriverView) {
+  return {
+    id: driver.id,
+    fullName: driver.fullName,
+    phone: driver.phone,
+    licenseNumber: driver.licenseNumber,
+    licenseExpiresAt: isoDay(driver.licenseExpiresAt),
+    hireDate: isoDay(driver.hireDate),
+    isActive: driver.isActive,
+    notes: driver.notes,
+    user: driver.user,
+    expiry: expiryJson(expiry),
+  };
+}
+
+export function handleListDrivers(request: Request, deps: DomainDeps): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requirePermission("DRIVERS", "VIEW")(request, deps);
+    const page = await listDrivers(deps, ctx.companyId, parseListQuery(request));
+    return jsonResponse({ items: page.items.map(driverJson), total: page.total });
+  });
+}
+
+export function handleGetDriver(request: Request, deps: DomainDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requirePermission("DRIVERS", "VIEW")(request, deps);
+    return jsonResponse({ driver: driverJson(await getDriver(deps, ctx.companyId, parseId(id))) });
+  });
+}
+
+export function handleCreateDriver(request: Request, deps: DomainDeps): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requirePermission("DRIVERS", "EDIT")(request, deps);
+    const body = await readJson(request, createDriverSchema);
+    return jsonResponse({ driver: driverJson(await createDriver(deps, ctx.companyId, body)) }, 201);
+  });
+}
+
+export function handleUpdateDriver(request: Request, deps: DomainDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requirePermission("DRIVERS", "EDIT")(request, deps);
+    const recordId = parseId(id);
+    const patch = await readJson(request, updateDriverSchema);
+    return jsonResponse({ driver: driverJson(await updateDriver(deps, ctx.companyId, recordId, patch)) });
+  });
+}
+
+export function handleDeleteDriver(request: Request, deps: DomainDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requirePermission("DRIVERS", "DELETE")(request, deps);
+    await deleteDriver(deps, ctx.companyId, parseId(id));
+    return jsonResponse({ ok: true });
+  });
+}
+
+export function handleLinkableUsers(request: Request, deps: DomainDeps): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requirePermission("DRIVERS", "EDIT")(request, deps);
+    return jsonResponse({ items: await listLinkableUsers(deps, ctx.companyId) });
+  });
+}
+
+===== src\server\drivers\schema.ts =====
+import { z } from "zod";
+import { hasKeys, idField, optionalDate, optionalText, requiredPhone } from "@/server/domain/fields";
+
+const shape = {
+  fullName: z.string().trim().min(2).max(120),
+  phone: requiredPhone,
+  licenseNumber: optionalText(40).optional(),
+  licenseExpiresAt: optionalDate.optional(),
+  hireDate: optionalDate.optional(),
+  userId: idField.nullable().optional(),
+  notes: optionalText(2000).optional(),
+  isActive: z.boolean().optional(),
+};
+
+export const createDriverSchema = z.object(shape).strict();
+export const updateDriverSchema = z.object(shape).partial().strict().refine(hasKeys, { message: "EMPTY_PATCH" });
+
+export type CreateDriverBody = z.infer<typeof createDriverSchema>;
+export type UpdateDriverBody = z.infer<typeof updateDriverSchema>;
+
+===== src\server\drivers\service.ts =====
+import { earliest, loadExpirySummaries, NO_EXPIRY, type ExpirySummary } from "@/server/documents/expiry";
+import { assertDeleted, notFound } from "@/server/domain/http";
+import type { DomainDeps, DriverInput, DriverRecord, LinkedUser, ListQuery, Page } from "@/server/domain/ports";
+import { ApiError } from "@/server/http";
+import type { CreateDriverBody, UpdateDriverBody } from "./schema";
+
+export interface DriverView {
+  driver: DriverRecord;
+  expiry: ExpirySummary;
+}
+
+async function withExpiry(deps: DomainDeps, companyId: string, drivers: DriverRecord[]): Promise<DriverView[]> {
+  const licenseDates = new Map(drivers.map((driver) => [driver.id, driver.licenseExpiresAt] as const));
+  const summaries = await loadExpirySummaries(deps, companyId, "driver", drivers.map((driver) => driver.id), licenseDates);
+  return drivers.map((driver) => ({ driver, expiry: summaries.get(driver.id) ?? NO_EXPIRY }));
+}
+
+async function viewOf(deps: DomainDeps, companyId: string, driver: DriverRecord): Promise<DriverView> {
+  const [view] = await withExpiry(deps, companyId, [driver]);
+  if (view === undefined) throw new Error("expiry lookup returned nothing");
+  return view;
+}
+
+/**
+ * A driver can be linked to a User with role DRIVER of the same company. A user of another company
+ * is reported exactly like a missing one (404), so ids cannot be probed across companies.
+ */
+async function assertLinkable(deps: DomainDeps, companyId: string, userId: string, driverId: string | null): Promise<void> {
+  const user = await deps.users.findById(userId);
+  if (user === null || user.companyId !== companyId) throw new ApiError(404, "USER_NOT_FOUND");
+  if (user.role !== "DRIVER") throw new ApiError(400, "USER_NOT_DRIVER");
+  const taken = await deps.drivers.findByUserId(companyId, userId);
+  if (taken !== null && taken.id !== driverId) throw new ApiError(409, "USER_ALREADY_LINKED");
+}
+
+export function toDriverInput(body: CreateDriverBody): DriverInput {
+  return {
+    fullName: body.fullName,
+    phone: body.phone,
+    licenseNumber: body.licenseNumber ?? null,
+    licenseExpiresAt: body.licenseExpiresAt ?? null,
+    hireDate: body.hireDate ?? null,
+    userId: body.userId ?? null,
+    isActive: body.isActive ?? true,
+    notes: body.notes ?? null,
+  };
+}
+
+export async function listDrivers(deps: DomainDeps, companyId: string, query: ListQuery): Promise<Page<DriverView>> {
+  const page = await deps.drivers.list(companyId, query);
+  return { items: await withExpiry(deps, companyId, page.items), total: page.total };
+}
+
+export async function getDriver(deps: DomainDeps, companyId: string, id: string): Promise<DriverView> {
+  const driver = await deps.drivers.findById(companyId, id);
+  if (driver === null) throw notFound();
+  return viewOf(deps, companyId, driver);
+}
+
+export async function createDriver(deps: DomainDeps, companyId: string, body: CreateDriverBody): Promise<DriverView> {
+  if (body.userId !== undefined && body.userId !== null) await assertLinkable(deps, companyId, body.userId, null);
+  return viewOf(deps, companyId, await deps.drivers.create(companyId, toDriverInput(body)));
+}
+
+export async function updateDriver(
+  deps: DomainDeps,
+  companyId: string,
+  id: string,
+  patch: UpdateDriverBody,
+): Promise<DriverView> {
+  const existing = await deps.drivers.findById(companyId, id);
+  if (existing === null) throw notFound();
+  if (patch.userId !== undefined && patch.userId !== null && patch.userId !== existing.userId) {
+    await assertLinkable(deps, companyId, patch.userId, id);
+  }
+  const updated = await deps.drivers.update(companyId, id, patch);
+  if (updated === null) throw notFound();
+  return viewOf(deps, companyId, updated);
+}
+
+export async function deleteDriver(deps: DomainDeps, companyId: string, id: string): Promise<void> {
+  assertDeleted(await deps.drivers.delete(companyId, id));
+}
+
+export function listLinkableUsers(deps: DomainDeps, companyId: string): Promise<LinkedUser[]> {
+  return deps.drivers.listLinkableUsers(companyId);
+}
+
+export { earliest };
+
+===== src\server\documents\deps.ts =====
+import { randomUUID } from "node:crypto";
+import { prisma } from "@/lib/prisma";
+import { getDomainDeps } from "@/server/domain/deps";
+import type { DocumentsDeps } from "./ports";
+import { createDocumentFileRepo } from "./prisma-repos";
+import { createStorageFromEnv } from "./storage";
+
+let cached: DocumentsDeps | undefined;
+
+/** Reuses the domain composition root; adds the document repo and the storage chosen by STORAGE_DRIVER. */
+export function getDocumentsDeps(): DocumentsDeps {
+  if (cached !== undefined) return cached;
+  const domain = getDomainDeps();
+  cached = {
+    ...domain,
+    files: createDocumentFileRepo(prisma),
+    storage: createStorageFromEnv({ STORAGE_DRIVER: process.env.STORAGE_DRIVER, STORAGE_LOCAL_DIR: process.env.STORAGE_LOCAL_DIR }),
+    randomUuid: randomUUID,
+  };
+  return cached;
+}
+
+===== src\server\documents\expiry.ts =====
+import type { DocumentOwner, DomainDeps, ExpiringDocument } from "@/server/domain/ports";
+
+const DAY_MS = 86_400_000;
+export const DEFAULT_WARN_DAYS = 30;
+
+export type ExpiryStatus = "none" | "ok" | "soon" | "expired";
+export interface ExpirySummary {
+  status: ExpiryStatus;
+  nextExpiresAt: Date | null;
+  daysLeft: number | null;
+}
+export const NO_EXPIRY: ExpirySummary = { status: "none", nextExpiresAt: null, daysLeft: null };
+
+const startOfUtcDay = (date: Date): number => Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+
+/** Whole calendar days (UTC) from today to the expiry day. 0 = expires today, negative = already expired. */
+export function daysUntil(expiresAt: Date, now: Date): number {
+  return Math.round((startOfUtcDay(expiresAt) - startOfUtcDay(now)) / DAY_MS);
+}
+
+export function summarizeExpiry(expiresAt: Date | null, now: Date, warnDays: number): ExpirySummary {
+  if (expiresAt === null) return NO_EXPIRY;
+  const daysLeft = daysUntil(expiresAt, now);
+  const status: ExpiryStatus = daysLeft < 0 ? "expired" : daysLeft <= warnDays ? "soon" : "ok";
+  return { status, nextExpiresAt: expiresAt, daysLeft };
+}
+
+export function earliest(...dates: ReadonlyArray<Date | null | undefined>): Date | null {
+  let best: Date | null = null;
+  for (const date of dates) {
+    if (date !== null && date !== undefined && (best === null || date < best)) best = date;
+  }
+  return best;
+}
+
+/** Earliest expiry per owner (documents plus optional extra dates such as a driver's licence date). */
+export async function loadExpirySummaries(
+  deps: DomainDeps,
+  companyId: string,
+  owner: DocumentOwner,
+  ids: readonly string[],
+  extra: ReadonlyMap<string, Date | null> = new Map(),
+): Promise<Map<string, ExpirySummary>> {
+  const [fromDocuments, warnDays] = await Promise.all([
+    deps.documents.earliestExpiryByOwner(companyId, owner, ids),
+    deps.documents.warnDays(companyId),
+  ]);
+  const now = deps.now();
+  const result = new Map<string, ExpirySummary>();
+  for (const id of ids) {
+    result.set(id, summarizeExpiry(earliest(fromDocuments.get(id), extra.get(id)), now, warnDays));
+  }
+  return result;
+}
+
+export interface ExpiringItem extends ExpiringDocument {
+  daysLeft: number;
+}
+
+/** Documents that expire within `withinDays` days (already expired ones included), soonest first. */
+export async function listExpiringDocuments(
+  deps: DomainDeps,
+  companyId: string,
+  withinDays: number,
+): Promise<ExpiringItem[]> {
+  const days = Math.min(Math.max(Math.trunc(withinDays), 0), 3650);
+  const now = deps.now();
+  const until = new Date(startOfUtcDay(now) + (days + 1) * DAY_MS - 1);
+  const documents = await deps.documents.listExpiring(companyId, until);
+  return documents.map((document) => ({ ...document, daysLeft: daysUntil(document.expiresAt, now) }));
+}
+
+===== src\server\documents\file-check.ts =====
+/** Upload rules: pdf, jpg and png only, 10 MiB at most. The bytes decide the type, never the name or the declared MIME. */
+
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+export type UploadExt = "pdf" | "jpg" | "png";
+export type UploadMime = "application/pdf" | "image/jpeg" | "image/png";
+
+export type UploadCheck =
+  | { ok: true; ext: UploadExt; mime: UploadMime }
+  | { ok: false; code: "EMPTY_FILE" | "FILE_TOO_LARGE" | "UNSUPPORTED_FILE_TYPE" };
+
+const startsWith = (bytes: Uint8Array, signature: readonly number[]): boolean =>
+  bytes.length >= signature.length && signature.every((value, index) => bytes[index] === value);
+
+export function inspectUpload(bytes: Uint8Array): UploadCheck {
+  if (bytes.length === 0) return { ok: false, code: "EMPTY_FILE" };
+  if (bytes.length > MAX_UPLOAD_BYTES) return { ok: false, code: "FILE_TOO_LARGE" };
+  if (startsWith(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return { ok: true, ext: "pdf", mime: "application/pdf" };
+  if (startsWith(bytes, [0xff, 0xd8, 0xff])) return { ok: true, ext: "jpg", mime: "image/jpeg" };
+  if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return { ok: true, ext: "png", mime: "image/png" };
+  return { ok: false, code: "UNSUPPORTED_FILE_TYPE" };
+}
+
+/**
+ * The name shown in lists: no path parts, no control characters, at most 100 characters of stem,
+ * and the extension always comes from the sniffed type. It is only a label, never a path.
+ */
+export function safeDisplayName(declared: string, ext: UploadExt): string {
+  const lastPart = declared.split(/[\\/]/).pop() ?? "";
+  const withoutControls = [...lastPart].filter((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127).join("");
+  const stem = withoutControls.replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/^\.+/, "").trim().slice(0, 100).trim();
+  return `${stem === "" ? "document" : stem}.${ext}`;
+}
+
+/** ASCII-only name for the Content-Disposition header. */
+export function asciiDownloadName(displayName: string): string {
+  const cleaned = displayName.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+/, "");
+  return cleaned === "" || cleaned.startsWith(".") ? `document${cleaned.slice(cleaned.lastIndexOf("."))}` : cleaned;
+}
+
+===== src\server\documents\handlers.ts =====
+import { requirePermission, type AuthContext } from "@/server/auth/guards";
+import { notFound, parseId } from "@/server/domain/http";
+import { ApiError, assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
+import { MAX_UPLOAD_BYTES, asciiDownloadName } from "./file-check";
+import type { DocumentsActor, DocumentsDeps, VerifyDeps } from "./ports";
+import { parseDocumentListParams, textFieldsOf, updateDocumentSchema, uploadFieldsSchema } from "./schema";
+import {
+  buildOrderPdf, deleteDocument, getDocument, listDocuments, readDocumentFile, updateDocument, uploadDocument,
+  type DocumentView, type OrderPdfKind,
+} from "./service";
+import { lookupPublicView } from "./verify";
+
+/** Room for the multipart envelope around a file of MAX_UPLOAD_BYTES. */
+const ENVELOPE_BYTES = 256 * 1024;
+
+const isoDay = (date: Date | null): string | null => (date === null ? null : date.toISOString().slice(0, 10));
+
+/** What staff see. No fileKey, companyId or uploader id ever leaves the server. */
+export function documentJson(view: DocumentView) {
+  const record = view.record;
+  return {
+    id: record.id,
+    type: record.type,
+    title: record.title,
+    fileName: record.fileName,
+    mimeType: record.mimeType,
+    sizeBytes: record.sizeBytes,
+    expiresAt: isoDay(record.expiresAt),
+    expiry: view.expiry,
+    required: record.required,
+    orderId: record.orderId,
+    vehicleId: record.vehicleId,
+    driverId: record.driverId,
+    clientId: record.clientId,
+    notes: record.notes,
+    qrToken: record.qrToken,
+    verifyPath: `/verify/${record.qrToken}`,
+    createdAt: record.createdAt.toISOString(),
+  };
+}
+
+async function resolveActor(deps: DocumentsDeps, ctx: AuthContext): Promise<DocumentsActor> {
+  const driver = ctx.role === "DRIVER" ? await deps.drivers.findByUserId(ctx.companyId, ctx.userId) : null;
+  return { companyId: ctx.companyId, userId: ctx.userId, role: ctx.role, driverId: driver === null ? null : driver.id };
+}
+
+/** DOCUMENTS VIEW. Drivers pass here and are then limited to documents linked to their own profile. */
+export async function requireDocsViewer(request: Request, deps: DocumentsDeps): Promise<DocumentsActor> {
+  return resolveActor(deps, await requirePermission("DOCUMENTS", "VIEW")(request, deps));
+}
+
+/** DOCUMENTS EDIT or DELETE, and never a driver, whatever the matrix says. */
+async function requireDocsStaff(request: Request, deps: DocumentsDeps, action: "EDIT" | "DELETE"): Promise<DocumentsActor> {
+  const ctx = await requirePermission("DOCUMENTS", action)(request, deps);
+  if (ctx.role === "DRIVER") throw new ApiError(403, "FORBIDDEN");
+  return resolveActor(deps, ctx);
+}
+
+/** Draft PDFs show order data, so they need DOCUMENTS VIEW and ORDERS VIEW, and never a driver. */
+async function requirePdfAccess(request: Request, deps: DocumentsDeps): Promise<DocumentsActor> {
+  const ctx = await requirePermission("DOCUMENTS", "VIEW")(request, deps);
+  if (ctx.role === "DRIVER" || !(await deps.engine.can(ctx.companyId, ctx.role, "ORDERS", "VIEW"))) throw new ApiError(403, "FORBIDDEN");
+  return resolveActor(deps, ctx);
+}
+
+export function handleListDocuments(request: Request, deps: DocumentsDeps): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireDocsViewer(request, deps);
+    const page = await listDocuments(deps, actor, parseDocumentListParams(new URL(request.url).searchParams));
+    return jsonResponse({ items: page.items.map(documentJson), total: page.total });
+  });
+}
+
+export function handleUploadDocument(request: Request, deps: DocumentsDeps): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireDocsStaff(request, deps, "EDIT");
+
+    const declaredLength = Number(request.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_UPLOAD_BYTES + ENVELOPE_BYTES) throw new ApiError(413, "FILE_TOO_LARGE");
+    if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("multipart/form-data")) {
+      throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE");
+    }
+
+    let form: FormData;
+    try {
+      form = await request.formData();
+    } catch {
+      throw new ApiError(400, "INVALID_FORM");
+    }
+    const files = form.getAll("file");
+    const file = files[0];
+    if (files.length !== 1 || !(file instanceof File)) throw new ApiError(400, "FILE_REQUIRED");
+    if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(413, "FILE_TOO_LARGE");
+
+    const fields = uploadFieldsSchema.parse(textFieldsOf(form));
+    const view = await uploadDocument(deps, actor, { bytes: new Uint8Array(await file.arrayBuffer()), declaredName: file.name, fields });
+    return jsonResponse({ document: documentJson(view) }, 201);
+  });
+}
+
+export function handleGetDocument(request: Request, deps: DocumentsDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireDocsViewer(request, deps);
+    return jsonResponse({ document: documentJson(await getDocument(deps, actor, parseId(id))) });
+  });
+}
+
+export function handleUpdateDocument(request: Request, deps: DocumentsDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireDocsStaff(request, deps, "EDIT");
+    const recordId = parseId(id);
+    const body = await readJson(request, updateDocumentSchema);
+    return jsonResponse({ document: documentJson(await updateDocument(deps, actor, recordId, body)) });
+  });
+}
+
+export function handleDeleteDocument(request: Request, deps: DocumentsDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireDocsStaff(request, deps, "DELETE");
+    await deleteDocument(deps, actor, parseId(id));
+    return jsonResponse({ ok: true });
+  });
+}
+
+const FILE_HEADERS = {
+  "cache-control": "private, no-store",
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'none'; sandbox",
+} as const;
+
+export function handleDownloadDocument(request: Request, deps: DocumentsDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireDocsViewer(request, deps);
+    const { record, bytes } = await readDocumentFile(deps, actor, parseId(id));
+    return new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: {
+        ...FILE_HEADERS,
+        "content-type": record.mimeType,
+        "content-length": String(bytes.length),
+        "content-disposition": `attachment; filename="${asciiDownloadName(record.fileName)}"`,
+      },
+    });
+  });
+}
+
+export function handleOrderPdf(request: Request, deps: DocumentsDeps, orderId: string, kind: OrderPdfKind): Promise<Response> {
+  return handle(async () => {
+    const actor = await requirePdfAccess(request, deps);
+    const { bytes, fileName } = await buildOrderPdf(deps, actor, parseId(orderId), kind);
+    return new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: {
+        ...FILE_HEADERS,
+        "content-type": "application/pdf",
+        "content-length": String(bytes.length),
+        "content-disposition": `attachment; filename="${fileName}"`,
+      },
+    });
+  });
+}
+
+/** Public, no session. Returns type, number, validity and company name, nothing else. */
+export function handlePublicVerify(_request: Request, deps: VerifyDeps, qrToken: string): Promise<Response> {
+  return handle(async () => {
+    const view = await lookupPublicView(deps, qrToken);
+    if (view === null) throw notFound();
+    return jsonResponse({ document: view }, 200, { "x-robots-tag": "noindex, nofollow", "referrer-policy": "no-referrer" });
+  });
+}
+
+===== src\server\documents\pdf-cmr.ts =====
+import type { PdfOrderData } from "./ports";
+import {
+  CONTENT_WIDTH, PAGE, cargoLines, drawBox, drawDraftMarks, drawSignatures, drawTitle, driverLines, finishPdf, formatInstant,
+  partyLines, placeLines, startPdf, vehicleLines,
+} from "./pdf-common";
+
+/**
+ * Original DRAFT layout for an international consignment note (CMR). It is not a copy of the
+ * official numbered form and must be checked against the current official form before use.
+ * It shows no prices. The consignee is not stored on an order, so that box stays empty.
+ */
+export async function buildCmrPdf(data: PdfOrderData, generatedAt: Date): Promise<Uint8Array> {
+  const zone = data.company.timezone;
+  const { order } = data;
+  const kit = await startPdf(`CMR draft ${order.cmrNumber ?? order.number}`, "Consignment note draft", generatedAt);
+  const left = PAGE.margin;
+  const half = CONTENT_WIDTH / 2;
+  let top = PAGE.height - 40;
+
+  drawDraftMarks(kit, formatInstant(generatedAt, zone));
+  drawTitle(kit, "International consignment note (CMR)", top);
+  top -= 34;
+
+  drawBox(kit, { x: left, top, width: half, height: 44, label: "CMR NUMBER", lines: [order.cmrNumber ?? ""], size: 12 });
+  drawBox(kit, { x: left + half, top, width: half, height: 44, label: "ORDER NUMBER", lines: [order.number], size: 12 });
+  top -= 44;
+
+  drawBox(kit, { x: left, top, width: half, height: 92, label: "A. SENDER (CLIENT)", lines: partyLines(data.client) });
+  drawBox(kit, { x: left + half, top, width: half, height: 92, label: "B. CONSIGNEE (WRITE BY HAND)" });
+  top -= 92;
+
+  drawBox(kit, {
+    x: left, top, width: half, height: 78, label: "C. PLACE AND DATE OF TAKING OVER",
+    lines: [...placeLines(order.originCountry, order.originCity, order.originAddress), `Planned: ${formatInstant(order.plannedPickupAt, zone)}`],
+  });
+  drawBox(kit, {
+    x: left + half, top, width: half, height: 78, label: "D. PLACE OF DELIVERY",
+    lines: [...placeLines(order.destinationCountry, order.destinationCity, order.destinationAddress), `Planned: ${formatInstant(order.plannedDeliveryAt, zone)}`],
+  });
+  top -= 78;
+
+  drawBox(kit, { x: left, top, width: CONTENT_WIDTH, height: 92, label: "E. CARRIER", lines: [...partyLines(data.company), data.company.phone === null ? "" : `Tel: ${data.company.phone}`] });
+  top -= 92;
+
+  drawBox(kit, { x: left, top, width: half, height: 62, label: "F. VEHICLE", lines: vehicleLines(data) });
+  drawBox(kit, { x: left + half, top, width: half, height: 62, label: "G. DRIVER", lines: driverLines(data) });
+  top -= 62;
+
+  drawBox(kit, { x: left, top, width: CONTENT_WIDTH, height: 78, label: "H. GOODS: DESCRIPTION, WEIGHT, VOLUME", lines: cargoLines(order) });
+  top -= 78;
+
+  drawBox(kit, {
+    x: left, top, width: CONTENT_WIDTH, height: 62, label: "I. BORDER CROSSING AND CUSTOMS NOTES",
+    lines: [order.borderCrossing === null ? "" : `Border crossing: ${order.borderCrossing}`, order.customsNotes ?? ""],
+  });
+  top -= 62;
+
+  drawBox(kit, { x: left, top, width: CONTENT_WIDTH, height: 46, label: "J. REMARKS", lines: [order.notes ?? ""] });
+  top -= 46 + 10;
+
+  drawSignatures(kit, top, ["SENDER: signature / stamp", "CARRIER: signature / stamp", "CONSIGNEE: signature / stamp"]);
+  return finishPdf(kit);
+}
+
+===== src\server\documents\pdf-common.ts =====
+import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+
+/*
+ * The standard PDF fonts only encode Latin text (WinAnsi). Uzbek apostrophe letters and Cyrillic
+ * are transliterated to Latin so a draft never fails to render; anything else becomes "?".
+ * Embedding a Unicode font needs a font file and @pdf-lib/fontkit, which this part does not add.
+ */
+
+const CYRILLIC: Readonly<Record<string, string>> = {
+  Р°: "a", Р±: "b", РІ: "v", Рі: "g", Рґ: "d", Рµ: "e", С‘: "yo", Р¶: "zh", Р·: "z", Рё: "i", Р№: "y", Рє: "k", Р»: "l", Рј: "m",
+  РЅ: "n", Рѕ: "o", Рї: "p", СЂ: "r", СЃ: "s", С‚: "t", Сѓ: "u", С„: "f", С…: "kh", С†: "ts", С‡: "ch", С€: "sh", С‰: "shch",
+  СЉ: "'", С‹: "y", СЊ: "'", СЌ: "e", СЋ: "yu", СЏ: "ya", Сћ: "o'", Т›: "q", Т“: "g'", Ті: "h",
+};
+
+const PUNCTUATION: Readonly<Record<string, string>> = {
+  "\u02BB": "'", "\u02BC": "'", "\u2018": "'", "\u2019": "'", "\u2032": "'", "`": "'",
+  "\u201C": '"', "\u201D": '"', "\u2013": "-", "\u2014": "-", "\u2212": "-", "\u2192": "->", "\u2116": "No.", "\u2026": "...",
+  "\u20AC": "EUR", "\u00A0": " ", "\u2009": " ", "\u202F": " ",
+};
+
+function transliterate(char: string): string {
+  const direct = PUNCTUATION[char];
+  if (direct !== undefined) return direct;
+  const lower = char.toLowerCase();
+  const mapped = CYRILLIC[lower];
+  if (mapped !== undefined) return lower === char ? mapped : mapped.charAt(0).toUpperCase() + mapped.slice(1);
+  const stripped = char.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return /^[\x20-\x7e]+$/.test(stripped) ? stripped : "?";
+}
+
+export function pdfText(input: string): string {
+  let result = "";
+  for (const char of input.replace(/[\r\n\t]+/g, " ")) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code >= 0x20 && code <= 0x7e) result += char;
+    else if (code >= 0xa0 && code <= 0xff && char !== "\u00A0") result += char;
+    else result += transliterate(char);
+  }
+  return result;
+}
+
+export const PAGE = { width: 595.28, height: 841.89, margin: 36 } as const;
+export const CONTENT_WIDTH = PAGE.width - PAGE.margin * 2;
+
+export interface PdfKit {
+  doc: PDFDocument;
+  page: PDFPage;
+  font: PDFFont;
+  bold: PDFFont;
+}
+
+export async function startPdf(title: string, subject: string, generatedAt: Date): Promise<PdfKit> {
+  const doc = await PDFDocument.create();
+  doc.setTitle(pdfText(title));
+  doc.setSubject(pdfText(subject));
+  doc.setProducer("TMS");
+  doc.setCreator("TMS");
+  doc.setCreationDate(generatedAt);
+  doc.setModificationDate(generatedAt);
+  const page = doc.addPage([PAGE.width, PAGE.height]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  return { doc, page, font, bold };
+}
+
+export const finishPdf = (kit: PdfKit): Promise<Uint8Array> => kit.doc.save();
+
+const INK = rgb(0.1, 0.1, 0.12);
+const MUTED = rgb(0.4, 0.42, 0.46);
+const LINE = rgb(0.55, 0.57, 0.62);
+const WARN = rgb(0.72, 0.15, 0.1);
+
+export function fitText(font: PDFFont, text: string, size: number, maxWidth: number): string {
+  if (font.widthOfTextAtSize(text, size) <= maxWidth) return text;
+  let cut = text;
+  while (cut.length > 1 && font.widthOfTextAtSize(`${cut}...`, size) > maxWidth) cut = cut.slice(0, -1);
+  return `${cut}...`;
+}
+
+export function wrapLines(font: PDFFont, text: string, size: number, maxWidth: number, maxLines: number): string[] {
+  const lines: string[] = [];
+  for (const paragraph of text.split("\n")) {
+    let current = "";
+    for (const word of paragraph.split(" ").filter((part) => part !== "")) {
+      const candidate = current === "" ? word : `${current} ${word}`;
+      if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
+        current = candidate;
+        continue;
+      }
+      if (current !== "") lines.push(current);
+      current = font.widthOfTextAtSize(word, size) <= maxWidth ? word : fitText(font, word, size, maxWidth);
+    }
+    lines.push(current);
+  }
+  if (lines.length <= maxLines) return lines;
+  const kept = lines.slice(0, maxLines);
+  kept[maxLines - 1] = fitText(font, `${kept[maxLines - 1] ?? ""}...`, size, maxWidth);
+  return kept;
+}
+
+/** Draft banner, diagonal watermark and footer: every page this module makes carries them. */
+export function drawDraftMarks(kit: PdfKit, generatedLabel: string): void {
+  const { page, font, bold } = kit;
+  page.drawText("DRAFT", {
+    x: 120, y: 260, size: 150, font: bold, color: rgb(0.6, 0.6, 0.6), opacity: 0.1, rotate: degrees(40),
+  });
+  page.drawText(pdfText("DRAFT - check against the current official form before use"), {
+    x: PAGE.margin, y: PAGE.height - 24, size: 8.5, font: bold, color: WARN,
+  });
+  page.drawText(pdfText(`Generated by TMS ${generatedLabel}. Not an official form.`), {
+    x: PAGE.margin, y: 22, size: 8, font, color: MUTED,
+  });
+}
+
+export function drawTitle(kit: PdfKit, title: string, topY: number): void {
+  kit.page.drawText(pdfText(title), { x: PAGE.margin, y: topY - 20, size: 17, font: kit.bold, color: INK });
+}
+
+export interface BoxSpec {
+  x: number;
+  top: number;
+  width: number;
+  height: number;
+  label: string;
+  lines?: readonly string[];
+  size?: number;
+}
+
+/** A bordered box with a small label and wrapped text. Empty `lines` leaves room to write by hand. */
+export function drawBox(kit: PdfKit, spec: BoxSpec): void {
+  const { page, font, bold } = kit;
+  const size = spec.size ?? 9.5;
+  page.drawRectangle({ x: spec.x, y: spec.top - spec.height, width: spec.width, height: spec.height, borderColor: LINE, borderWidth: 0.8 });
+  page.drawText(pdfText(spec.label), { x: spec.x + 5, y: spec.top - 11, size: 7.5, font: bold, color: MUTED });
+  const textWidth = spec.width - 10;
+  const lineHeight = size + 3;
+  const maxLines = Math.max(1, Math.floor((spec.height - 18) / lineHeight));
+  const text = (spec.lines ?? []).filter((line) => line !== "").map(pdfText).join("\n");
+  if (text === "") return;
+  wrapLines(font, text, size, textWidth, maxLines).forEach((line, index) => {
+    page.drawText(line, { x: spec.x + 5, y: spec.top - 24 - index * lineHeight, size, font, color: INK });
+  });
+}
+
+export function formatInstant(date: Date | null, timeZone: string): string {
+  if (date === null) return "";
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone, dateStyle: "short", timeStyle: "short" }).format(date);
+  } catch {
+    return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  }
+}
+
+export const formatDay = (date: Date, timeZone: string): string => {
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone, dateStyle: "medium" }).format(date);
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+};
+
+export function placeLines(country: string, city: string, address: string | null): string[] {
+  return [`${city}, ${country}`, address ?? ""];
+}
+
+export function partyLines(party: { name: string; legalName: string | null; tin: string | null; address: string | null; city: string | null }): string[] {
+  const place = [party.address, party.city].filter((part): part is string => part !== null && part !== "").join(", ");
+  return [party.legalName ?? party.name, party.legalName === null ? "" : party.name, party.tin === null ? "" : `TIN: ${party.tin}`, place];
+}
+
+export function vehicleLines(data: { vehicle: { plate: string; make: string | null; model: string | null } | null }): string[] {
+  if (data.vehicle === null) return ["Not assigned yet"];
+  const kind = [data.vehicle.make, data.vehicle.model].filter((part): part is string => part !== null && part !== "").join(" ");
+  return [`Plate: ${data.vehicle.plate}`, kind];
+}
+
+export function driverLines(data: { driver: { fullName: string; licenseNumber: string | null } | null }): string[] {
+  if (data.driver === null) return ["Not assigned yet"];
+  return [data.driver.fullName, data.driver.licenseNumber === null ? "" : `Licence: ${data.driver.licenseNumber}`];
+}
+
+export function cargoLines(order: { cargoDescription: string; weightKg: number; volumeM3: number | null }): string[] {
+  return [order.cargoDescription, `Gross weight: ${order.weightKg} kg`, order.volumeM3 === null ? "" : `Volume: ${order.volumeM3} m3`];
+}
+
+/** Three empty signature boxes in a row. */
+export function drawSignatures(kit: PdfKit, top: number, labels: readonly [string, string, string]): void {
+  const width = CONTENT_WIDTH / 3;
+  labels.forEach((label, index) => {
+    drawBox(kit, { x: PAGE.margin + index * width, top, width, height: 70, label });
+  });
+}
+
+===== src\server\documents\pdf-ttn.ts =====
+import type { PdfOrderData } from "./ports";
+import {
+  CONTENT_WIDTH, PAGE, cargoLines, drawBox, drawDraftMarks, drawSignatures, drawTitle, driverLines, finishPdf, formatDay,
+  formatInstant, partyLines, placeLines, startPdf, vehicleLines,
+} from "./pdf-common";
+
+/**
+ * Original DRAFT layout of a transport waybill (TTN). It is not a copy of any official form and
+ * must be checked against the form currently required before it is used. It shows no prices.
+ * The consignee is not stored on an order, so that box stays empty for writing by hand.
+ */
+export async function buildTtnPdf(data: PdfOrderData, generatedAt: Date): Promise<Uint8Array> {
+  const zone = data.company.timezone;
+  const kit = await startPdf(`TTN draft ${data.order.number}`, "Transport waybill draft", generatedAt);
+  const left = PAGE.margin;
+  const half = CONTENT_WIDTH / 2;
+  const { order } = data;
+  let top = PAGE.height - 40;
+
+  drawDraftMarks(kit, formatInstant(generatedAt, zone));
+  drawTitle(kit, "Transport waybill (TTN)", top);
+  top -= 34;
+
+  drawBox(kit, { x: left, top, width: half, height: 44, label: "WAYBILL NO. (ORDER NUMBER)", lines: [order.number], size: 12 });
+  drawBox(kit, { x: left + half, top, width: half, height: 44, label: "DATE", lines: [formatDay(generatedAt, zone)], size: 12 });
+  top -= 44;
+
+  drawBox(kit, { x: left, top, width: half, height: 92, label: "SENDER (CLIENT)", lines: partyLines(data.client) });
+  drawBox(kit, { x: left + half, top, width: half, height: 92, label: "CONSIGNEE (WRITE BY HAND)" });
+  top -= 92;
+
+  drawBox(kit, { x: left, top, width: CONTENT_WIDTH, height: 92, label: "CARRIER", lines: [...partyLines(data.company), data.company.phone === null ? "" : `Tel: ${data.company.phone}`] });
+  top -= 92;
+
+  drawBox(kit, {
+    x: left, top, width: half, height: 78, label: "LOADING POINT",
+    lines: [...placeLines(order.originCountry, order.originCity, order.originAddress), `Planned: ${formatInstant(order.plannedPickupAt, zone)}`, order.actualPickupAt === null ? "" : `Actual: ${formatInstant(order.actualPickupAt, zone)}`],
+  });
+  drawBox(kit, {
+    x: left + half, top, width: half, height: 78, label: "UNLOADING POINT",
+    lines: [...placeLines(order.destinationCountry, order.destinationCity, order.destinationAddress), `Planned: ${formatInstant(order.plannedDeliveryAt, zone)}`, order.actualDeliveryAt === null ? "" : `Actual: ${formatInstant(order.actualDeliveryAt, zone)}`],
+  });
+  top -= 78;
+
+  drawBox(kit, { x: left, top, width: CONTENT_WIDTH, height: 78, label: "CARGO", lines: cargoLines(order) });
+  top -= 78;
+
+  drawBox(kit, { x: left, top, width: half, height: 62, label: "VEHICLE", lines: vehicleLines(data) });
+  drawBox(kit, { x: left + half, top, width: half, height: 62, label: "DRIVER", lines: driverLines(data) });
+  top -= 62;
+
+  drawBox(kit, { x: left, top, width: CONTENT_WIDTH, height: 62, label: "REMARKS", lines: [order.notes ?? ""] });
+  top -= 62 + 10;
+
+  drawSignatures(kit, top, ["SENDER: signature / stamp", "DRIVER: signature", "CONSIGNEE: signature / stamp"]);
+  return finishPdf(kit);
+}
+
+===== src\server\documents\policy-handlers.ts =====
+import { DocumentMode } from "@prisma/client";
+import { requirePermission } from "@/server/auth/guards";
+import type { ComplianceDeps } from "@/server/compliance/ports";
+import { assertSameOrigin, getRequestMeta, handle, jsonResponse, readJson } from "@/server/http";
+import { REQUIRABLE_TYPES, loadPolicy, updatePolicy, updatePolicySchema } from "./policy";
+
+export function handleGetPolicy(request: Request, deps: ComplianceDeps): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requirePermission("SETTINGS", "VIEW")(request, deps);
+    return jsonResponse({
+      policy: await loadPolicy(deps, ctx.companyId),
+      modes: Object.values(DocumentMode),
+      requirableTypes: REQUIRABLE_TYPES,
+    });
+  });
+}
+
+export function handleUpdatePolicy(request: Request, deps: ComplianceDeps): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requirePermission("SETTINGS", "EDIT")(request, deps);
+    const patch = await readJson(request, updatePolicySchema);
+    const policy = await updatePolicy(
+      deps,
+      { companyId: ctx.companyId, userId: ctx.userId, role: ctx.role, ...getRequestMeta(request) },
+      patch,
+    );
+    return jsonResponse({ policy });
+  });
+}
+
+===== src\server\documents\policy.ts =====
+import { DocumentMode } from "@prisma/client";
+import type { DocumentType } from "@prisma/client";
+import { z } from "zod";
+import { DEFAULT_DOCUMENT_POLICY } from "@/lib/defaults";
+import type { Actor, ComplianceDeps, PolicyRecord, SubjectKind } from "@/server/compliance/ports";
+import { hasKeys } from "@/server/domain/fields";
+import { zEnum } from "@/server/http";
+
+export type IssueCode = "MISSING" | "EXPIRED" | "NO_EXPIRY" | "EXPIRES_BEFORE_TRIP_END" | "EXPIRING_SOON";
+export type Severity = "block" | "warn";
+
+/** Document types that can belong to a driver or a vehicle, so they can be required for an assignment. */
+export const SUBJECT_TYPES: Readonly<Record<SubjectKind, readonly DocumentType[]>> = {
+  vehicle: ["VEHICLE_REGISTRATION", "INSURANCE"],
+  driver: ["DRIVER_LICENSE"],
+};
+export const REQUIRABLE_TYPES: readonly DocumentType[] = [...SUBJECT_TYPES.driver, ...SUBJECT_TYPES.vehicle];
+
+/**
+ * WARN_ONLY      every issue is a warning, nothing is ever blocked.
+ * BLOCK_EXPIRED  only EXPIRED blocks.
+ * STRICT         EXPIRED, MISSING, NO_EXPIRY and EXPIRES_BEFORE_TRIP_END block.
+ * EXPIRING_SOON is a warning in every mode.
+ */
+export function severityFor(mode: DocumentMode, code: IssueCode): Severity {
+  if (mode === "WARN_ONLY") return "warn";
+  if (code === "EXPIRED") return "block";
+  if (mode === "STRICT" && (code === "MISSING" || code === "NO_EXPIRY" || code === "EXPIRES_BEFORE_TRIP_END")) {
+    return "block";
+  }
+  return "warn";
+}
+
+export async function loadPolicy(deps: Pick<ComplianceDeps, "documentControl">, companyId: string): Promise<PolicyRecord> {
+  const stored = await deps.documentControl.getPolicy(companyId);
+  if (stored !== null) return stored;
+  return {
+    mode: DEFAULT_DOCUMENT_POLICY.mode,
+    warnDaysBeforeExpiry: DEFAULT_DOCUMENT_POLICY.warnDaysBeforeExpiry,
+    requiredTypes: [...DEFAULT_DOCUMENT_POLICY.requiredTypes],
+  };
+}
+
+export const updatePolicySchema = z
+  .object({
+    mode: zEnum(Object.values(DocumentMode)).optional(),
+    warnDaysBeforeExpiry: z.number().int().min(0).max(365).optional(),
+    requiredTypes: z.array(zEnum(REQUIRABLE_TYPES)).max(REQUIRABLE_TYPES.length).optional(),
+  })
+  .strict()
+  .refine(hasKeys, { message: "EMPTY_PATCH" });
+
+export type UpdatePolicyBody = z.infer<typeof updatePolicySchema>;
+
+const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((value, index) => value === b[index]);
+
+export async function updatePolicy(deps: ComplianceDeps, actor: Actor, patch: UpdatePolicyBody): Promise<PolicyRecord> {
+  const before = await loadPolicy(deps, actor.companyId);
+  const requested = patch.requiredTypes;
+  const next: PolicyRecord = {
+    mode: patch.mode ?? before.mode,
+    warnDaysBeforeExpiry: patch.warnDaysBeforeExpiry ?? before.warnDaysBeforeExpiry,
+    requiredTypes: requested === undefined ? before.requiredTypes : REQUIRABLE_TYPES.filter((type) => requested.includes(type)),
+  };
+  if (
+    next.mode === before.mode &&
+    next.warnDaysBeforeExpiry === before.warnDaysBeforeExpiry &&
+    sameList(next.requiredTypes, before.requiredTypes)
+  ) {
+    return before;
+  }
+  return deps.documentControl.savePolicy(actor.companyId, next, {
+    companyId: actor.companyId,
+    actorId: actor.userId,
+    actorRole: actor.role,
+    action: "documents.policy.update",
+    entityType: "DocumentPolicy",
+    entityId: null,
+    before: { mode: before.mode, warnDaysBeforeExpiry: before.warnDaysBeforeExpiry, requiredTypes: [...before.requiredTypes] },
+    after: { mode: next.mode, warnDaysBeforeExpiry: next.warnDaysBeforeExpiry, requiredTypes: [...next.requiredTypes] },
+    ip: actor.ip,
+    userAgent: actor.userAgent,
+  });
+}
+
+===== src\server\documents\ports.ts =====
+import type { DocumentType, InvoiceStatus, OrderStatus, OrderType } from "@prisma/client";
+import type { DomainDeps, Page } from "@/server/domain/ports";
+import type { DocumentStorage } from "./storage";
+
+export interface DocumentLinks {
+  orderId: string | null;
+  vehicleId: string | null;
+  driverId: string | null;
+  clientId: string | null;
+}
+
+export interface DocumentRecord extends DocumentLinks {
+  id: string;
+  companyId: string;
+  type: DocumentType;
+  title: string;
+  fileKey: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  expiresAt: Date | null;
+  required: boolean;
+  qrToken: string;
+  invoiceId: string | null;
+  uploadedById: string | null;
+  notes: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface NewDocument extends DocumentLinks {
+  type: DocumentType;
+  title: string;
+  fileKey: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  expiresAt: Date | null;
+  required: boolean;
+  qrToken: string;
+  uploadedById: string;
+  notes: string | null;
+}
+
+export interface DocumentPatch {
+  title?: string;
+  expiresAt?: Date | null;
+  required?: boolean;
+  notes?: string | null;
+}
+
+export interface DocumentListQuery extends DocumentLinks {
+  q: string | null;
+  type: DocumentType | null;
+  /** "expired": expiry before today; "soon": expiry from today up to `soonUntil`. */
+  expiry: "expired" | "soon" | null;
+  today: Date;
+  soonUntil: Date;
+  /** Set for drivers: only documents linked to this driver profile. */
+  onlyDriverId: string | null;
+  limit: number;
+  offset: number;
+}
+
+/** The only facts the public check page may see. Nothing else is ever selected for it. */
+export interface PublicDocumentFacts {
+  type: DocumentType;
+  expiresAt: Date | null;
+  companyName: string;
+  orderNumber: string | null;
+  orderCmrNumber: string | null;
+  invoiceNumber: string | null;
+  invoiceStatus: InvoiceStatus | null;
+}
+
+export interface PdfCompany {
+  name: string;
+  legalName: string | null;
+  tin: string | null;
+  address: string | null;
+  city: string | null;
+  phone: string | null;
+  timezone: string;
+}
+
+export interface PdfOrderData {
+  company: PdfCompany;
+  client: { name: string; legalName: string | null; tin: string | null; address: string | null; city: string | null };
+  order: {
+    id: string;
+    number: string;
+    type: OrderType;
+    status: OrderStatus;
+    cmrNumber: string | null;
+    cargoDescription: string;
+    weightKg: number;
+    volumeM3: number | null;
+    originCountry: string;
+    originCity: string;
+    originAddress: string | null;
+    destinationCountry: string;
+    destinationCity: string;
+    destinationAddress: string | null;
+    plannedPickupAt: Date;
+    plannedDeliveryAt: Date;
+    actualPickupAt: Date | null;
+    actualDeliveryAt: Date | null;
+    borderCrossing: string | null;
+    customsNotes: string | null;
+    notes: string | null;
+  };
+  vehicle: { plate: string; make: string | null; model: string | null } | null;
+  driver: { fullName: string; licenseNumber: string | null } | null;
+}
+
+export interface OrderChoice {
+  id: string;
+  number: string;
+  type: OrderType;
+  status: OrderStatus;
+  clientName: string;
+}
+
+export interface LinkCheck {
+  orderOk: boolean;
+  vehicleOk: boolean;
+  driverOk: boolean;
+  clientOk: boolean;
+}
+
+// Every method takes companyId first and only touches that company's rows, except findPublicFacts:
+// the unguessable qrToken is the capability there, and it returns a narrow projection.
+export interface DocumentFileRepo {
+  list(companyId: string, query: DocumentListQuery): Promise<Page<DocumentRecord>>;
+  find(companyId: string, id: string): Promise<DocumentRecord | null>;
+  create(companyId: string, input: NewDocument): Promise<DocumentRecord>;
+  update(companyId: string, id: string, patch: DocumentPatch): Promise<DocumentRecord | null>;
+  /** Soft delete; the stored file stays for the retention job. */
+  softDelete(companyId: string, id: string, at: Date): Promise<boolean>;
+  checkLinks(companyId: string, links: DocumentLinks): Promise<LinkCheck>;
+  findPublicFacts(qrToken: string): Promise<PublicDocumentFacts | null>;
+  orderForPdf(companyId: string, orderId: string): Promise<PdfOrderData | null>;
+  recentOrders(companyId: string, limit: number): Promise<OrderChoice[]>;
+}
+
+export interface DocumentsDeps extends DomainDeps {
+  readonly files: DocumentFileRepo;
+  readonly storage: DocumentStorage;
+  readonly randomUuid: () => string;
+}
+
+export type VerifyDeps = Pick<DocumentsDeps, "files" | "now">;
+
+export interface DocumentsActor {
+  companyId: string;
+  userId: string;
+  role: import("@prisma/client").Role;
+  /** The Driver profile linked to the user; only set for the DRIVER role. */
+  driverId: string | null;
+}
+
+/** What read-only paths need from the caller; pages do not have a user id at hand. */
+export type DocumentsReader = Pick<DocumentsActor, "companyId" | "role" | "driverId">;
+
+===== src\server\documents\readiness.ts =====
+import type { DocumentMode, DocumentType } from "@prisma/client";
+import type { ComplianceDeps, SubjectDocument, SubjectKind, SubjectRef } from "@/server/compliance/ports";
+import { ApiError } from "@/server/http";
+import { SUBJECT_TYPES, loadPolicy, severityFor, type IssueCode, type Severity } from "./policy";
+
+const DAY_MS = 86_400_000;
+const dayStart = (date: Date): number => Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+
+export interface TripWindow {
+  start: Date;
+  end: Date;
+}
+
+export interface RawIssue {
+  code: IssueCode;
+  documentType: DocumentType;
+  documentId: string | null;
+  title: string | null;
+  expiresAt: Date | null;
+}
+
+export interface ReadinessIssue {
+  code: IssueCode;
+  severity: Severity;
+  documentType: DocumentType;
+  documentId: string | null;
+  title: string | null;
+  /** "YYYY-MM-DD" */
+  expiresAt: string | null;
+  daysLeft: number | null;
+}
+
+export interface Readiness {
+  subject: SubjectKind;
+  id: string;
+  /** true when nothing blocks the assignment (warnings may still exist). */
+  ready: boolean;
+  warnings: ReadinessIssue[];
+  blocking: ReadinessIssue[];
+}
+
+interface Item {
+  id: string | null;
+  type: DocumentType;
+  title: string | null;
+  expiresAt: Date | null;
+  required: boolean;
+}
+
+/** The document that counts for a type: the one with the latest expiry date; undated ones only if nothing is dated. */
+function currentItem(list: readonly Item[]): Item | null {
+  let best: Item | null = null;
+  let bestTime = Number.NEGATIVE_INFINITY;
+  for (const item of list) {
+    if (item.expiresAt === null) continue;
+    const time = item.expiresAt.getTime();
+    if (time > bestTime) {
+      best = item;
+      bestTime = time;
+    }
+  }
+  return best ?? list.find((item) => item.expiresAt === null) ?? null;
+}
+
+function classify(item: Item | null, todayDay: number, endDay: number, warnMs: number): IssueCode | null {
+  if (item === null) return "MISSING";
+  if (item.expiresAt === null) return "NO_EXPIRY";
+  const expiry = dayStart(item.expiresAt);
+  if (expiry < todayDay) return "EXPIRED";
+  if (expiry < endDay) return "EXPIRES_BEFORE_TRIP_END";
+  if (expiry - todayDay <= warnMs) return "EXPIRING_SOON";
+  return null;
+}
+
+export interface FindIssuesInput {
+  subject: SubjectKind;
+  documents: readonly SubjectDocument[];
+  /** A driver's licence date from the profile counts as a DRIVER_LICENSE document. */
+  licenseExpiresAt?: Date | null;
+  requiredTypes: readonly DocumentType[];
+  warnDays: number;
+  window: TripWindow;
+  today: Date;
+}
+
+/**
+ * Required documents are (1) the policy's required types that apply to the subject and (2) documents
+ * flagged `required` whose type is not already covered by (1). Mode-independent.
+ */
+export function findIssues(input: FindIssuesInput): RawIssue[] {
+  const items: Item[] = input.documents.map((document) => ({
+    id: document.id,
+    type: document.type,
+    title: document.title,
+    expiresAt: document.expiresAt,
+    required: document.required,
+  }));
+  if (input.subject === "driver" && input.licenseExpiresAt !== undefined && input.licenseExpiresAt !== null) {
+    items.push({ id: null, type: "DRIVER_LICENSE", title: null, expiresAt: input.licenseExpiresAt, required: false });
+  }
+
+  const applicable = SUBJECT_TYPES[input.subject];
+  const typeRequirements = [...new Set(input.requiredTypes)].filter((type) => applicable.includes(type));
+  const targets: Array<{ type: DocumentType; item: Item | null }> = typeRequirements.map((type) => ({
+    type,
+    item: currentItem(items.filter((item) => item.type === type)),
+  }));
+  for (const item of items) {
+    if (item.required && item.id !== null && !typeRequirements.includes(item.type)) targets.push({ type: item.type, item });
+  }
+
+  const todayDay = dayStart(input.today);
+  const endDay = dayStart(input.window.end);
+  const warnMs = input.warnDays * DAY_MS;
+  const issues: RawIssue[] = [];
+  for (const target of targets) {
+    const code = classify(target.item, todayDay, endDay, warnMs);
+    if (code === null) continue;
+    issues.push({
+      code,
+      documentType: target.type,
+      documentId: target.item?.id ?? null,
+      title: target.item?.title ?? null,
+      expiresAt: target.item?.expiresAt ?? null,
+    });
+  }
+  return issues;
+}
+
+export function applyMode(
+  mode: DocumentMode,
+  issues: readonly RawIssue[],
+  today: Date,
+): Pick<Readiness, "ready" | "warnings" | "blocking"> {
+  const warnings: ReadinessIssue[] = [];
+  const blocking: ReadinessIssue[] = [];
+  const todayDay = dayStart(today);
+  for (const issue of issues) {
+    const severity = severityFor(mode, issue.code);
+    const entry: ReadinessIssue = {
+      code: issue.code,
+      severity,
+      documentType: issue.documentType,
+      documentId: issue.documentId,
+      title: issue.title,
+      expiresAt: issue.expiresAt === null ? null : issue.expiresAt.toISOString().slice(0, 10),
+      daysLeft: issue.expiresAt === null ? null : Math.round((dayStart(issue.expiresAt) - todayDay) / DAY_MS),
+    };
+    (severity === "block" ? blocking : warnings).push(entry);
+  }
+  return { ready: blocking.length === 0, warnings, blocking };
+}
+
+export function evaluateReadiness(input: FindIssuesInput & { mode: DocumentMode }): Pick<Readiness, "ready" | "warnings" | "blocking"> {
+  return applyMode(input.mode, findIssues(input), input.today);
+}
+
+/** Readiness of one vehicle or driver of this company for a planned trip window. */
+export async function checkReadiness(
+  deps: ComplianceDeps,
+  companyId: string,
+  subject: SubjectKind,
+  id: string,
+  window: TripWindow,
+): Promise<Readiness> {
+  const policy = await loadPolicy(deps, companyId);
+  let licenseExpiresAt: Date | null = null;
+  if (subject === "driver") {
+    const driver = await deps.drivers.findById(companyId, id);
+    if (driver === null) throw new ApiError(404, "DRIVER_NOT_FOUND");
+    licenseExpiresAt = driver.licenseExpiresAt;
+  } else if ((await deps.vehicles.findById(companyId, id)) === null) {
+    throw new ApiError(404, "VEHICLE_NOT_FOUND");
+  }
+  const documents = (await deps.documentControl.documentsFor(companyId, subject, [id])).get(id) ?? [];
+  const today = deps.now();
+  const result = evaluateReadiness({
+    subject,
+    documents,
+    licenseExpiresAt,
+    requiredTypes: policy.requiredTypes,
+    warnDays: policy.warnDaysBeforeExpiry,
+    window,
+    today,
+    mode: policy.mode,
+  });
+  return { subject, id, ...result };
+}
+
+export interface ReadinessCounts {
+  total: number;
+  ready: number;
+  expired: number;
+  missing: number;
+  noExpiry: number;
+}
+export interface DocumentControlSummary {
+  today: string;
+  mode: DocumentMode;
+  drivers: ReadinessCounts;
+  vehicles: ReadinessCounts;
+}
+
+/**
+ * Today's picture of active drivers and vehicles. "ready" means no expired, missing or undated required
+ * document (whatever the mode); the other three counts overlap when one subject has several problems.
+ */
+export async function summarizeReadiness(deps: ComplianceDeps, companyId: string): Promise<DocumentControlSummary> {
+  const [policy, subjects] = await Promise.all([loadPolicy(deps, companyId), deps.documentControl.activeSubjects(companyId)]);
+  const today = deps.now();
+
+  async function count(subject: SubjectKind, refs: readonly SubjectRef[]): Promise<ReadinessCounts> {
+    const documents = await deps.documentControl.documentsFor(companyId, subject, refs.map((ref) => ref.id));
+    const counts: ReadinessCounts = { total: refs.length, ready: 0, expired: 0, missing: 0, noExpiry: 0 };
+    for (const ref of refs) {
+      const codes = new Set(
+        findIssues({
+          subject,
+          documents: documents.get(ref.id) ?? [],
+          licenseExpiresAt: ref.licenseExpiresAt,
+          requiredTypes: policy.requiredTypes,
+          warnDays: policy.warnDaysBeforeExpiry,
+          window: { start: today, end: today },
+          today,
+        }).map((issue) => issue.code),
+      );
+      if (codes.has("EXPIRED")) counts.expired += 1;
+      if (codes.has("MISSING")) counts.missing += 1;
+      if (codes.has("NO_EXPIRY")) counts.noExpiry += 1;
+      if (!codes.has("EXPIRED") && !codes.has("MISSING") && !codes.has("NO_EXPIRY")) counts.ready += 1;
+    }
+    return counts;
+  }
+
+  const [drivers, vehicles] = await Promise.all([count("driver", subjects.drivers), count("vehicle", subjects.vehicles)]);
+  return { today: today.toISOString().slice(0, 10), mode: policy.mode, drivers, vehicles };
+}
+
+===== src\server\documents\schema.ts =====
+import { DocumentType } from "@prisma/client";
+import { z } from "zod";
+import { hasKeys, idField, optionalDate, optionalText } from "@/server/domain/fields";
+import { ApiError, zEnum } from "@/server/http";
+import type { DocumentLinks } from "./ports";
+
+const boolText = z.enum(["true", "false"]).transform((value) => value === "true");
+
+/**
+ * Text fields of the multipart upload. No companyId, fileKey, qrToken or uploadedById: the
+ * company comes from the session and the rest is generated on the server. Unknown keys fail.
+ */
+export const uploadFieldsSchema = z
+  .object({
+    type: zEnum(Object.values(DocumentType)),
+    title: z.string().trim().min(2).max(120),
+    expiresAt: optionalDate.optional(),
+    required: boolText.optional(),
+    notes: optionalText(1000).optional(),
+    orderId: idField.optional(),
+    vehicleId: idField.optional(),
+    driverId: idField.optional(),
+    clientId: idField.optional(),
+  })
+  .strict();
+export type UploadFields = z.output<typeof uploadFieldsSchema>;
+
+export const updateDocumentSchema = z
+  .object({
+    title: z.string().trim().min(2).max(120).optional(),
+    expiresAt: optionalDate.optional(),
+    required: z.boolean().optional(),
+    notes: optionalText(1000).optional(),
+  })
+  .strict()
+  .refine(hasKeys, { message: "EMPTY_PATCH" });
+export type UpdateDocumentBody = z.output<typeof updateDocumentSchema>;
+
+export function linksOf(fields: UploadFields): DocumentLinks {
+  return {
+    orderId: fields.orderId ?? null,
+    vehicleId: fields.vehicleId ?? null,
+    driverId: fields.driverId ?? null,
+    clientId: fields.clientId ?? null,
+  };
+}
+
+/** Reads every text field of a multipart body; a second value for the same key or a file in a text field is refused. */
+export function textFieldsOf(form: FormData): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of form.entries()) {
+    if (key === "file") continue;
+    if (typeof value !== "string" || key in result) throw new ApiError(400, "VALIDATION_FAILED");
+    result[key] = value;
+  }
+  return result;
+}
+
+const listSchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  type: zEnum(Object.values(DocumentType)).optional(),
+  orderId: idField.optional(),
+  vehicleId: idField.optional(),
+  driverId: idField.optional(),
+  clientId: idField.optional(),
+  expiry: z.enum(["expired", "soon"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).max(100_000).optional(),
+});
+
+export interface ParsedListParams extends DocumentLinks {
+  q: string | null;
+  type: DocumentType | null;
+  expiry: "expired" | "soon" | null;
+  limit: number;
+  offset: number;
+}
+
+/** Empty parameters (a form sends `type=`) count as not given. */
+export function parseDocumentListParams(params: URLSearchParams): ParsedListParams {
+  const read = (name: string): string | undefined => {
+    const value = params.get(name);
+    return value === null || value === "" ? undefined : value;
+  };
+  const parsed = listSchema.parse({
+    q: read("q"),
+    type: read("type"),
+    orderId: read("orderId"),
+    vehicleId: read("vehicleId"),
+    driverId: read("driverId"),
+    clientId: read("clientId"),
+    expiry: read("expiry"),
+    limit: read("limit"),
+    offset: read("offset"),
+  });
+  return {
+    q: parsed.q ?? null,
+    type: parsed.type ?? null,
+    orderId: parsed.orderId ?? null,
+    vehicleId: parsed.vehicleId ?? null,
+    driverId: parsed.driverId ?? null,
+    clientId: parsed.clientId ?? null,
+    expiry: parsed.expiry ?? null,
+    limit: parsed.limit ?? 50,
+    offset: parsed.offset ?? 0,
+  };
+}
+
+===== src\server\documents\service.ts =====
+import type { DocumentType } from "@prisma/client";
+import type { Page } from "@/server/domain/ports";
+import { notFound } from "@/server/domain/http";
+import { ApiError } from "@/server/http";
+import { inspectUpload, safeDisplayName } from "./file-check";
+import { buildCmrPdf } from "./pdf-cmr";
+import { buildTtnPdf } from "./pdf-ttn";
+import type { DocumentLinks, DocumentPatch, DocumentRecord, DocumentsActor, DocumentsDeps, DocumentsReader, OrderChoice } from "./ports";
+import { linksOf, type ParsedListParams, type UploadFields } from "./schema";
+import { buildStorageKey } from "./storage";
+import { isExpiredAt } from "./verify";
+
+const DAY_MS = 86_400_000;
+
+export type ExpiryState = "none" | "ok" | "soon" | "expired";
+
+export function expiryState(expiresAt: Date | null, now: Date, warnDays: number): ExpiryState {
+  if (expiresAt === null) return "none";
+  if (isExpiredAt(expiresAt, now)) return "expired";
+  return expiresAt.getTime() - now.getTime() <= warnDays * DAY_MS ? "soon" : "ok";
+}
+
+const startOfUtcDay = (date: Date): Date => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+
+/** Documents that describe a vehicle or a driver need that owner; CMR and TTN need their order (the public page shows its number). */
+export function linkRuleIssue(type: DocumentType, links: DocumentLinks): { path: string; message: string } | null {
+  if (type === "DRIVER_LICENSE" && links.driverId === null) return { path: "driverId", message: "REQUIRED" };
+  if ((type === "VEHICLE_REGISTRATION" || type === "INSURANCE") && links.vehicleId === null) return { path: "vehicleId", message: "REQUIRED" };
+  if ((type === "CMR" || type === "TTN") && links.orderId === null) return { path: "orderId", message: "REQUIRED" };
+  return null;
+}
+
+function assertDriverMayRead(actor: DocumentsReader, record: DocumentRecord): void {
+  if (actor.role === "DRIVER" && (actor.driverId === null || record.driverId !== actor.driverId)) throw notFound();
+}
+
+export interface UploadInput {
+  bytes: Uint8Array;
+  declaredName: string;
+  fields: UploadFields;
+}
+
+export interface DocumentView {
+  record: DocumentRecord;
+  expiry: ExpiryState;
+}
+
+export async function uploadDocument(deps: DocumentsDeps, actor: DocumentsActor, input: UploadInput): Promise<DocumentView> {
+  const check = inspectUpload(input.bytes);
+  if (!check.ok) {
+    const status = check.code === "FILE_TOO_LARGE" ? 413 : check.code === "UNSUPPORTED_FILE_TYPE" ? 415 : 400;
+    throw new ApiError(status, check.code);
+  }
+
+  const links = linksOf(input.fields);
+  const issue = linkRuleIssue(input.fields.type, links);
+  if (issue !== null) throw new ApiError(400, "VALIDATION_FAILED", { issues: [issue] });
+
+  const linkCheck = await deps.files.checkLinks(actor.companyId, links);
+  if (!linkCheck.orderOk) throw new ApiError(404, "ORDER_NOT_FOUND");
+  if (!linkCheck.vehicleOk) throw new ApiError(404, "VEHICLE_NOT_FOUND");
+  if (!linkCheck.driverOk) throw new ApiError(404, "DRIVER_NOT_FOUND");
+  if (!linkCheck.clientOk) throw new ApiError(404, "CLIENT_NOT_FOUND");
+
+  const fileKey = buildStorageKey(actor.companyId, deps.now().getUTCFullYear(), deps.randomUuid(), check.ext);
+  await deps.storage.put(fileKey, input.bytes);
+  try {
+    const record = await deps.files.create(actor.companyId, {
+      ...links,
+      type: input.fields.type,
+      title: input.fields.title,
+      fileKey,
+      fileName: safeDisplayName(input.declaredName, check.ext),
+      mimeType: check.mime,
+      sizeBytes: input.bytes.length,
+      expiresAt: input.fields.expiresAt ?? null,
+      required: input.fields.required ?? false,
+      qrToken: deps.randomUuid(),
+      uploadedById: actor.userId,
+      notes: input.fields.notes ?? null,
+    });
+    const warnDays = await deps.documents.warnDays(actor.companyId);
+    return { record, expiry: expiryState(record.expiresAt, deps.now(), warnDays) };
+  } catch (error) {
+    await deps.storage.delete(fileKey).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function listDocuments(deps: DocumentsDeps, actor: DocumentsReader, params: ParsedListParams): Promise<Page<DocumentView>> {
+  if (actor.role === "DRIVER" && actor.driverId === null) return { items: [], total: 0 };
+  const now = deps.now();
+  const warnDays = await deps.documents.warnDays(actor.companyId);
+  const today = startOfUtcDay(now);
+  const page = await deps.files.list(actor.companyId, {
+    ...params,
+    today,
+    soonUntil: new Date(today.getTime() + warnDays * DAY_MS),
+    onlyDriverId: actor.role === "DRIVER" ? actor.driverId : null,
+  });
+  return { items: page.items.map((record) => ({ record, expiry: expiryState(record.expiresAt, now, warnDays) })), total: page.total };
+}
+
+export async function getDocument(deps: DocumentsDeps, actor: DocumentsReader, id: string): Promise<DocumentView> {
+  const record = await deps.files.find(actor.companyId, id);
+  if (record === null) throw notFound();
+  assertDriverMayRead(actor, record);
+  const warnDays = await deps.documents.warnDays(actor.companyId);
+  return { record, expiry: expiryState(record.expiresAt, deps.now(), warnDays) };
+}
+
+export async function updateDocument(deps: DocumentsDeps, actor: DocumentsActor, id: string, patch: DocumentPatch): Promise<DocumentView> {
+  const updated = await deps.files.update(actor.companyId, id, patch);
+  if (updated === null) throw notFound();
+  const warnDays = await deps.documents.warnDays(actor.companyId);
+  return { record: updated, expiry: expiryState(updated.expiresAt, deps.now(), warnDays) };
+}
+
+export async function deleteDocument(deps: DocumentsDeps, actor: DocumentsActor, id: string): Promise<void> {
+  if (!(await deps.files.softDelete(actor.companyId, id, deps.now()))) throw notFound();
+}
+
+export async function readDocumentFile(
+  deps: DocumentsDeps,
+  actor: DocumentsActor,
+  id: string,
+): Promise<{ record: DocumentRecord; bytes: Uint8Array }> {
+  const { record } = await getDocument(deps, actor, id);
+  const bytes = await deps.storage.get(record.fileKey);
+  if (bytes === null) throw new ApiError(404, "FILE_MISSING");
+  return { record, bytes };
+}
+
+export type OrderPdfKind = "ttn" | "cmr";
+
+export async function buildOrderPdf(
+  deps: DocumentsDeps,
+  actor: DocumentsActor,
+  orderId: string,
+  kind: OrderPdfKind,
+): Promise<{ bytes: Uint8Array; fileName: string }> {
+  const data = await deps.files.orderForPdf(actor.companyId, orderId);
+  if (data === null) throw notFound();
+  if (data.order.status === "CANCELLED") throw new ApiError(409, "ORDER_CANCELLED");
+  if (kind === "cmr" && data.order.type !== "INTERNATIONAL") throw new ApiError(409, "CMR_ONLY_INTERNATIONAL");
+  const generatedAt = deps.now();
+  const bytes = kind === "ttn" ? await buildTtnPdf(data, generatedAt) : await buildCmrPdf(data, generatedAt);
+  const safeNumber = data.order.number.replace(/[^A-Za-z0-9-]+/g, "_");
+  return { bytes, fileName: `${kind.toUpperCase()}-draft-${safeNumber}.pdf` };
+}
+
+export function listRecentOrders(deps: DocumentsDeps, companyId: string, limit: number): Promise<OrderChoice[]> {
+  return deps.files.recentOrders(companyId, limit);
+}
+
+===== src\server\documents\storage.ts =====
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+/**
+ * Where uploaded document bytes live. Callers pass server-generated keys only; the file name a
+ * user sends never becomes part of a key. A cloud implementation can be added behind the same
+ * interface later without touching the service.
+ */
+export interface DocumentStorage {
+  readonly name: "local" | "memory";
+  put(key: string, bytes: Uint8Array): Promise<void>;
+  get(key: string): Promise<Uint8Array | null>;
+  delete(key: string): Promise<void>;
+}
+
+/** `<companyId>/<year>/<uuid>.<ext>`: the only key shape this module accepts. */
+const KEY_PATTERN = /^[A-Za-z0-9_-]{1,64}\/[0-9]{4}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:pdf|jpg|png)$/;
+
+export function isValidStorageKey(key: string): boolean {
+  return KEY_PATTERN.test(key);
+}
+
+export function buildStorageKey(companyId: string, year: number, uuid: string, ext: "pdf" | "jpg" | "png"): string {
+  const key = `${companyId}/${String(year).padStart(4, "0")}/${uuid}.${ext}`;
+  if (!isValidStorageKey(key)) throw new Error("invalid storage key parts");
+  return key;
+}
+
+function assertKey(key: string): void {
+  if (!isValidStorageKey(key)) throw new Error("invalid storage key");
+}
+
+export function createMemoryStorage(): DocumentStorage & { readonly keys: () => string[] } {
+  const files = new Map<string, Uint8Array>();
+  return {
+    name: "memory",
+    async put(key, bytes) {
+      assertKey(key);
+      if (files.has(key)) throw new Error("storage key already exists");
+      files.set(key, new Uint8Array(bytes));
+    },
+    async get(key) {
+      assertKey(key);
+      const found = files.get(key);
+      return found === undefined ? null : new Uint8Array(found);
+    },
+    async delete(key) {
+      assertKey(key);
+      files.delete(key);
+    },
+    keys: () => [...files.keys()],
+  };
+}
+
+export function createLocalStorage(rootDir: string): DocumentStorage {
+  if (rootDir.trim() === "") throw new Error("local storage needs a directory");
+  const root = path.resolve(rootDir);
+
+  /** The key shape already forbids dots and separators tricks; the prefix check is a second wall. */
+  const locate = (key: string): string => {
+    assertKey(key);
+    const full = path.resolve(root, ...key.split("/"));
+    if (!full.startsWith(root + path.sep)) throw new Error("storage key escapes the root");
+    return full;
+  };
+
+  return {
+    name: "local",
+    async put(key, bytes) {
+      const full = locate(key);
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, bytes, { flag: "wx", mode: 0o600 });
+    },
+    async get(key) {
+      const full = locate(key);
+      try {
+        return new Uint8Array(await readFile(full));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+      }
+    },
+    async delete(key) {
+      await rm(locate(key), { force: true });
+    },
+  };
+}
+
+export interface StorageEnv {
+  STORAGE_DRIVER?: string | undefined;
+  STORAGE_LOCAL_DIR?: string | undefined;
+}
+
+/** STORAGE_DRIVER = "local" (default) or "memory" (tests only, data is lost on restart). */
+export function createStorageFromEnv(env: StorageEnv): DocumentStorage {
+  const driver = env.STORAGE_DRIVER === undefined || env.STORAGE_DRIVER === "" ? "local" : env.STORAGE_DRIVER;
+  if (driver === "memory") return createMemoryStorage();
+  if (driver === "local") {
+    const dir = env.STORAGE_LOCAL_DIR === undefined || env.STORAGE_LOCAL_DIR.trim() === "" ? ".data/uploads" : env.STORAGE_LOCAL_DIR;
+    return createLocalStorage(dir);
+  }
+  throw new Error(`Unknown STORAGE_DRIVER "${driver}"`);
+}
+
+===== src\server\documents\verify.ts =====
+import type { DocumentType } from "@prisma/client";
+import type { PublicDocumentFacts, VerifyDeps } from "./ports";
+
+export type VerifyStatus = "VALID" | "EXPIRED" | "VOIDED";
+
+/** Exactly what the public page may show. Adding a field here is a privacy decision. */
+export interface PublicDocumentView {
+  type: DocumentType;
+  number: string | null;
+  status: VerifyStatus;
+  expiresOn: string | null;
+  companyName: string;
+}
+
+const QR_TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export const isQrToken = (value: string): boolean => QR_TOKEN.test(value);
+
+const DAY_MS = 86_400_000;
+
+/** A document is valid through the whole expiry day (expiry dates are stored as 00:00 UTC). */
+export function isExpiredAt(expiresAt: Date | null, now: Date): boolean {
+  return expiresAt !== null && now.getTime() >= expiresAt.getTime() + DAY_MS;
+}
+
+/** CMR shows the order's CMR number, TTN the order number, INVOICE the invoice number; other types have no public number. */
+function publicNumber(facts: PublicDocumentFacts): string | null {
+  if (facts.type === "CMR") return facts.orderCmrNumber;
+  if (facts.type === "TTN") return facts.orderNumber;
+  if (facts.type === "INVOICE") return facts.invoiceNumber;
+  return null;
+}
+
+export function toPublicView(facts: PublicDocumentFacts, now: Date): PublicDocumentView {
+  const status: VerifyStatus =
+    facts.invoiceStatus === "VOID" ? "VOIDED" : isExpiredAt(facts.expiresAt, now) ? "EXPIRED" : "VALID";
+  return {
+    type: facts.type,
+    number: publicNumber(facts),
+    status,
+    expiresOn: facts.expiresAt === null ? null : facts.expiresAt.toISOString().slice(0, 10),
+    companyName: facts.companyName,
+  };
+}
+
+/** Null for a malformed token (no database call) and for an unknown or deleted document. */
+export async function lookupPublicView(deps: VerifyDeps, qrToken: string): Promise<PublicDocumentView | null> {
+  if (!isQrToken(qrToken)) return null;
+  const facts = await deps.files.findPublicFacts(qrToken);
+  return facts === null ? null : toPublicView(facts, deps.now());
+}
+
+===== src\app\api\vehicles\route.ts =====
+import { getDomainDeps } from "@/server/domain/deps";
+import { handleCreateVehicle, handleListVehicles } from "@/server/vehicles/handlers";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request): Promise<Response> {
+  return handleListVehicles(request, getDomainDeps());
+}
+
+export async function POST(request: Request): Promise<Response> {
+  return handleCreateVehicle(request, getDomainDeps());
+}
+
+===== src\app\(app)\vehicles\page.tsx =====
+import { ArchiveButton } from "@/components/app/archive-button";
+import { FormPanel } from "@/components/app/form-panel";
+import {
+  Badge,
+  CARD_CLASS,
+  CardList,
+  EmptyState,
+  FilterBar,
+  ForbiddenNotice,
+  NoResults,
+  PageHeader,
+  PlanUsageBar,
+  SELECT_CLASS,
+} from "@/components/app/ui";
+import { vehicleFields, vehicleInitial } from "@/lib/app-fields";
+import { buildListHref, emptyValues, expiryBadge, localizedName, pickErrorMessages } from "@/lib/app-ui";
+import { appMessages } from "@/lib/i18n/app-messages";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+import { formatPlate } from "@/lib/plate";
+import { canDo, requirePageAccess } from "@/server/domain/page-context";
+import { kindIdFromParams, listQueryFromParams, type PageParams } from "@/server/domain/params";
+import { getPlanUsage } from "@/server/plans/limits";
+import { listVehicles } from "@/server/vehicles/service";
+
+export default async function VehiclesPage({ searchParams }: { searchParams: Promise<PageParams> }) {
+  const access = await requirePageAccess("VEHICLES", "VIEW");
+  const m = appMessages[access.locale];
+  if (!access.allowed) return <ForbiddenNotice messages={m} />;
+
+  const { ctx } = access;
+  const params = await searchParams;
+  const query = { ...listQueryFromParams(params), kindId: kindIdFromParams(params) };
+  const [page, allKinds, canEdit, usage] = await Promise.all([
+    listVehicles(ctx.deps, ctx.companyId, query),
+    ctx.deps.vehicleKinds.list(ctx.companyId, "all"),
+    canDo(ctx, "VEHICLES", "EDIT"),
+    getPlanUsage(ctx.deps.plans, ctx.companyId, ctx.deps.now()).catch(() => null),
+  ]);
+
+  const activeKinds = allKinds.filter((kind) => kind.isActive);
+  const fields = vehicleFields(m, ctx.locale, activeKinds);
+  const errors = pickErrorMessages(m);
+  const labels = { save: m["common.save"], saving: m["common.saving"], cancel: m["common.cancel"] };
+  const filtered = query.q !== null || query.status !== "active" || query.kindId !== null;
+  const canAdd = canEdit && activeKinds.length > 0 && usage?.status !== "EXPIRED" && (usage === null || usage.vehicles.used < usage.vehicles.max);
+  const firstKind = activeKinds[0];
+  const addInitial = { ...emptyValues(fields), kindId: firstKind?.id ?? "" };
+
+  const addPanel = canAdd ? (
+    <FormPanel
+      buttonLabel={m["vehicles.add"]}
+      variant="primary"
+      endpoint="/api/vehicles"
+      method="POST"
+      fields={fields}
+      initial={addInitial}
+      errors={errors}
+      labels={labels}
+      testId="add-vehicle"
+    />
+  ) : null;
+
+  const usageBar =
+    usage === null ? null : (
+      <PlanUsageBar
+        messages={m}
+        used={usage.vehicles.used}
+        max={usage.vehicles.max}
+        status={usage.status}
+        planName={usage.plan.name}
+        trialEndsAt={usage.trialEndsAt === null ? null : usage.trialEndsAt.toISOString().slice(0, 10)}
+      />
+    );
+
+  if (page.total === 0 && !filtered) {
+    return (
+      <>
+        {usageBar}
+        <EmptyState title={m["vehicles.empty.title"]} text={activeKinds.length === 0 ? m["vehicles.noKinds"] : m["vehicles.empty.text"]}>
+          {addPanel}
+        </EmptyState>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader title={m["vehicles.title"]} total={page.total} messages={m} action={addPanel} />
+      {usageBar}
+      <FilterBar action="/vehicles" q={query.q} status={query.status} placeholder={m["vehicles.search.placeholder"]} messages={m}>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["vehicles.filter.kind"]}</span>
+          <select name="kindId" defaultValue={query.kindId ?? ""} data-testid="filter-kind" className={SELECT_CLASS}>
+            <option value="">{m["vehicles.filter.allKinds"]}</option>
+            {allKinds.map((kind) => (
+              <option key={kind.id} value={kind.id}>
+                {localizedName(kind, ctx.locale)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </FilterBar>
+      {page.items.length === 0 ? (
+        <NoResults messages={m} resetHref={buildListHref("/vehicles", {})} />
+      ) : (
+        <CardList>
+          {page.items.map(({ vehicle, expiry }) => {
+            const badge = expiryBadge(m, expiry);
+            return (
+              <li key={vehicle.id} data-testid="vehicle-card" className={CARD_CLASS}>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-2xl font-bold tracking-wide" data-testid="vehicle-plate">
+                      {formatPlate(vehicle.plate)}
+                    </p>
+                    <p className="text-sm text-muted">{localizedName(vehicle.kind, ctx.locale)}</p>
+                  </div>
+                  {vehicle.isActive ? null : <Badge tone="muted">{m["common.status.archived"]}</Badge>}
+                </div>
+                <p className="text-sm">
+                  {[vehicle.make, vehicle.model, vehicle.year === null ? null : String(vehicle.year)]
+                    .filter((part): part is string => part !== null)
+                    .join(" ")}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Badge tone="muted">{fillTemplate(m["vehicles.capacity"], { kg: vehicle.capacityKg })}</Badge>
+                  {vehicle.gpsDeviceId === null ? null : <Badge tone="muted">GPS В· {vehicle.gpsDeviceId}</Badge>}
+                  {badge === null ? null : (
+                    <Badge tone={badge.tone} testId="expiry-badge">
+                      {badge.text}
+                    </Badge>
+                  )}
+                </div>
+                {canEdit ? (
+                  <div className="flex flex-wrap items-start gap-4">
+                    <FormPanel
+                      buttonLabel={m["common.edit"]}
+                      variant="link"
+                      endpoint={`/api/vehicles/${vehicle.id}`}
+                      method="PATCH"
+                      fields={fields}
+                      initial={vehicleInitial(vehicle)}
+                      errors={errors}
+                      labels={labels}
+                      testId={`edit-vehicle-${vehicle.id}`}
+                    />
+                    <ArchiveButton
+                      endpoint={`/api/vehicles/${vehicle.id}`}
+                      isActive={vehicle.isActive}
+                      archiveLabel={m["common.archive"]}
+                      restoreLabel={m["common.restore"]}
+                      errors={errors}
+                      testId={`vehicle-${vehicle.id}`}
+                    />
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </CardList>
+      )}
+    </>
+  );
+}

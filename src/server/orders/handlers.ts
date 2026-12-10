@@ -10,6 +10,7 @@ import { assignSchema, createOrderSchema, parseOrderListParams, statusSchema, up
 import { cancelOrder, changeStatus, createOrder, getOrder, listOrders, updateOrder } from "./service";
 import { overdueKind } from "./status";
 import { parseInstant } from "@/server/assignment/handlers";
+import { requireWritable } from "@/server/plans/writable";
 
 const iso = (date: Date | null): string | null => (date === null ? null : date.toISOString());
 
@@ -79,6 +80,7 @@ export async function requireOrdersViewer(request: Request, deps: OrdersDeps): P
 /** ORDERS EDIT, and never a driver, whatever the matrix says. */
 export async function requireOrdersEditor(request: Request, deps: OrdersDeps): Promise<OrdersActor> {
   const ctx = await requirePermission("ORDERS", "EDIT")(request, deps);
+  await requireWritable(request, deps, ctx);
   if (ctx.role === "DRIVER") throw new ApiError(403, "FORBIDDEN");
   return resolveActor(deps, ctx);
 }

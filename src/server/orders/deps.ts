@@ -23,6 +23,7 @@ export function getOrdersDeps(): OrdersDeps {
     drivers: base.drivers,
     documents: base.documents,
     plans: base.plans,
+    entitlements: base.entitlements,
     audit: base.audit,
     cargo: base.cargo,
     documentControl: base.documentControl,

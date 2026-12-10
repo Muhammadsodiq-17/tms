@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { getDeps } from "@/server/deps";
 import type { DomainDeps } from "./ports";
 import { createDomainRepos } from "./prisma-repos";
+import { createPrismaEntitlementRepo } from "@/server/plans/prisma-repos";
 
 let cached: DomainDeps | undefined;
 
@@ -17,6 +18,7 @@ export function getDomainDeps(): DomainDeps {
     get appUrl() {
       return auth.appUrl;
     },
+    entitlements: createPrismaEntitlementRepo(prisma),
     ...createDomainRepos(prisma),
   };
   return cached;

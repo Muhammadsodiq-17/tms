@@ -14,6 +14,7 @@ import {
   updateDriver,
   type DriverView,
 } from "./service";
+import { requireWritable } from "@/server/plans/writable";
 
 function driverJson({ driver, expiry }: DriverView) {
   return {
@@ -49,6 +50,7 @@ export function handleCreateDriver(request: Request, deps: DomainDeps): Promise<
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("DRIVERS", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     const body = await readJson(request, createDriverSchema);
     return jsonResponse({ driver: driverJson(await createDriver(deps, ctx.companyId, body)) }, 201);
   });
@@ -58,6 +60,7 @@ export function handleUpdateDriver(request: Request, deps: DomainDeps, id: strin
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("DRIVERS", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     const recordId = parseId(id);
     const patch = await readJson(request, updateDriverSchema);
     return jsonResponse({ driver: driverJson(await updateDriver(deps, ctx.companyId, recordId, patch)) });
@@ -68,6 +71,7 @@ export function handleDeleteDriver(request: Request, deps: DomainDeps, id: strin
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("DRIVERS", "DELETE")(request, deps);
+    await requireWritable(request, deps, ctx);
     await deleteDriver(deps, ctx.companyId, parseId(id));
     return jsonResponse({ ok: true });
   });
@@ -76,6 +80,7 @@ export function handleDeleteDriver(request: Request, deps: DomainDeps, id: strin
 export function handleLinkableUsers(request: Request, deps: DomainDeps): Promise<Response> {
   return handle(async () => {
     const ctx = await requirePermission("DRIVERS", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     return jsonResponse({ items: await listLinkableUsers(deps, ctx.companyId) });
   });
 }

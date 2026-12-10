@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requirePermission, type GuardDeps } from "@/server/auth/guards";
 import { hashToken, newToken } from "@/server/auth/session";
-import { hasAddOn } from "@/server/gps/addon-gate";
+import { hasFeature } from "@/server/plans/deps";
 import { ApiError, assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
 import { getOrdersDeps } from "@/server/orders/deps";
 
@@ -152,6 +152,6 @@ export function getTrackingDeps(): TrackingDeps {
     engine: base.engine,
     now: base.now,
     appUrl: base.appUrl,
-    links: createPrismaTrackingRepo(prisma, (companyId) => hasAddOn(companyId, "GPS")),
+    links: createPrismaTrackingRepo(prisma, (companyId) => hasFeature(companyId, "gps")),
   };
 }

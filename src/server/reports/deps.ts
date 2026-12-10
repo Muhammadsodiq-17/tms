@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { createPrismaCurrencyRepo } from "@/server/currency/prisma-repos";
 import { getDeps } from "@/server/deps";
-import { hasAnalyticsAddOn } from "./addon-gate";
+import { hasFeature } from "@/server/plans/deps";
 import type { ReportsDeps } from "./ports";
 import { createPrismaReportsRepo } from "./prisma-repos";
 
@@ -19,7 +19,7 @@ export function getReportsDeps(): ReportsDeps {
     kv: base.kv,
     repo: createPrismaReportsRepo(prisma),
     rates: createPrismaCurrencyRepo(prisma),
-    hasAnalytics: (companyId) => hasAnalyticsAddOn(companyId),
+    hasAnalytics: (companyId) => hasFeature(companyId, "analytics"),
   };
   return cached;
 }

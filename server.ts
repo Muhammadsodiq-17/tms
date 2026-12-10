@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+﻿import { createServer } from "node:http";
 import { loadEnvConfig } from "@next/env";
 
 function readPort(argv: readonly string[]): number {
@@ -19,7 +19,7 @@ async function main(): Promise<void> {
   const { default: next } = await import("next");
   const { getEnv } = await import("./src/lib/env");
   const { getOrdersDeps } = await import("./src/server/orders/deps");
-  const { hasAddOn } = await import("./src/server/gps/addon-gate");
+  const { hasFeature } = await import("./src/server/plans/deps");
   const { attachGateway } = await import("./src/server/realtime/gateway");
 
   const server = createServer();
@@ -37,7 +37,7 @@ async function main(): Promise<void> {
       sessions: base.sessions,
       users: base.users,
       engine: base.engine,
-      hasGps: (companyId) => hasAddOn(companyId, "GPS"),
+      hasGps: (companyId) => hasFeature(companyId, "gps"),
     },
     { appUrl: getEnv().APP_URL },
   );

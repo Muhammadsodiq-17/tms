@@ -42,6 +42,8 @@ export default async function AppLayout({ children }: Readonly<{ children: React
                 { href: "/clients", label: m["nav.clients"] },
                 { href: "/vehicles", label: m["nav.vehicles"] },
                 { href: "/drivers", label: m["nav.drivers"] },
+                { href: "/inventory", label: m["nav.inventory"] },
+                { href: "/routing", label: m["nav.routing"] },
               ]}
             />
           </div>

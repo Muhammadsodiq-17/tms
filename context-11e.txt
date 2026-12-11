@@ -1,0 +1,1116 @@
+﻿
+
+===== src\components\app\ui.tsx =====
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { toneClass, usagePercent, type Messages, type Tone } from "@/lib/app-ui";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+
+const FIELD_CLASS =
+  "h-10 rounded-lg border border-line bg-bg px-3 text-sm text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent";
+
+export function Badge({ tone, children, testId }: { tone: Tone; children: ReactNode; testId?: string }) {
+  return (
+    <span
+      data-testid={testId}
+      className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium ${toneClass(tone)}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function PageHeader({
+  title,
+  total,
+  messages,
+  action,
+}: {
+  title: string;
+  total: number;
+  messages: Messages;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+        <p className="text-sm text-muted" data-testid="total">
+          {fillTemplate(messages["common.total"], { count: total })}
+        </p>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export function EmptyState({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
+  return (
+    <section
+      data-testid="empty-state"
+      className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-line bg-surface px-6 py-14 text-center"
+    >
+      <div aria-hidden="true" className="road-line w-24" />
+      <h2 className="text-xl font-semibold">{title}</h2>
+      <p className="max-w-md text-sm text-muted">{text}</p>
+      {children}
+    </section>
+  );
+}
+
+export function NoResults({ messages, resetHref }: { messages: Messages; resetHref: string }) {
+  return (
+    <section data-testid="no-results" className="rounded-2xl border border-line bg-surface p-8 text-center">
+      <p className="text-sm text-muted">{messages["common.noResults"]}</p>
+      <Link href={resetHref} className="mt-3 inline-block text-sm font-semibold underline underline-offset-2">
+        {messages["common.reset"]}
+      </Link>
+    </section>
+  );
+}
+
+export function ForbiddenNotice({ messages }: { messages: Messages }) {
+  return (
+    <p role="alert" data-testid="forbidden" className="rounded-2xl border border-line bg-surface p-6 text-sm">
+      {messages["common.forbidden"]}
+    </p>
+  );
+}
+
+export function FilterBar({
+  action,
+  q,
+  status,
+  placeholder,
+  messages,
+  children,
+}: {
+  action: string;
+  q: string | null;
+  status: string;
+  placeholder: string;
+  messages: Messages;
+  children?: ReactNode;
+}) {
+  return (
+    <form
+      method="get"
+      action={action}
+      role="search"
+      data-testid="filter-bar"
+      className="flex flex-wrap items-end gap-3 rounded-2xl border border-line bg-surface p-4"
+    >
+      <label className="flex min-w-48 flex-1 flex-col gap-1 text-sm">
+        <span className="font-medium">{messages["common.search"]}</span>
+        <input name="q" defaultValue={q ?? ""} placeholder={placeholder} data-testid="filter-q" className={FIELD_CLASS} />
+      </label>
+      {children}
+      <label className="flex flex-col gap-1 text-sm">
+        <span className="font-medium">{messages["common.status"]}</span>
+        <select name="status" defaultValue={status} data-testid="filter-status" className={FIELD_CLASS}>
+          <option value="active">{messages["common.status.active"]}</option>
+          <option value="archived">{messages["common.status.archived"]}</option>
+          <option value="all">{messages["common.status.all"]}</option>
+        </select>
+      </label>
+      <button type="submit" className="h-10 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink hover:brightness-95">
+        {messages["common.apply"]}
+      </button>
+      <Link href={action} className="flex h-10 items-center px-2 text-sm text-muted underline underline-offset-2 hover:text-ink">
+        {messages["common.reset"]}
+      </Link>
+    </form>
+  );
+}
+
+export function PlanUsageBar({
+  messages,
+  used,
+  max,
+  status,
+  planName,
+  trialEndsAt,
+}: {
+  messages: Messages;
+  used: number;
+  max: number;
+  status: "TRIAL" | "ACTIVE" | "EXPIRED";
+  planName: string;
+  trialEndsAt: string | null;
+}) {
+  const full = used >= max;
+  const expired = status === "EXPIRED";
+  const blocked = full || expired;
+  return (
+    <section data-testid="plan-usage" className="rounded-2xl border border-line bg-surface p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span className="font-semibold" data-testid="plan-usage-label">
+          {fillTemplate(messages["plan.usage.vehicles"], { used, max })}
+        </span>
+        <span className="text-muted">
+          {planName}
+          {status === "TRIAL" && trialEndsAt !== null ? ` · ${fillTemplate(messages["plan.trialEnds"], { date: trialEndsAt })}` : ""}
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={max}
+        aria-valuenow={Math.min(used, max)}
+        className="mt-3 h-2.5 overflow-hidden rounded-full bg-line"
+      >
+        <div className={`h-full rounded-full ${blocked ? "bg-red-600" : "bg-accent"}`} style={{ width: `${usagePercent(used, max)}%` }} />
+      </div>
+      {blocked ? (
+        <p role="status" data-testid="plan-limit-notice" className="mt-3 text-sm">
+          {expired ? messages["plan.expired"] : fillTemplate(messages["plan.limit.text"], { plan: planName, max })}{" "}
+          <Link href="/settings/billing" className="font-semibold underline underline-offset-2">
+            {messages["plan.upgrade"]}
+          </Link>
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+export function CardList({ children }: { children: ReactNode }) {
+  return <ul className="grid gap-4 md:grid-cols-2">{children}</ul>;
+}
+
+export const CARD_CLASS = "flex flex-col gap-3 rounded-2xl border border-line bg-surface p-5";
+export const SELECT_CLASS = FIELD_CLASS;
+
+===== src\lib\i18n\app-messages.ts =====
+import type { AppLocale } from "./locales";
+
+const uz = {
+  "shell.nav": "Asosiy bo'limlar",
+  "shell.logout": "Chiqish",
+  "nav.clients": "Mijozlar",
+  "nav.vehicles": "Transport",
+  "nav.drivers": "Haydovchilar",
+  "common.search": "Qidirish",
+  "common.status": "Holat",
+  "common.status.active": "Faol",
+  "common.status.archived": "Arxiv",
+  "common.status.all": "Hammasi",
+  "common.apply": "Qo'llash",
+  "common.reset": "Tozalash",
+  "common.save": "Saqlash",
+  "common.saving": "Saqlanmoqda…",
+  "common.cancel": "Bekor qilish",
+  "common.edit": "Tahrirlash",
+  "common.archive": "Arxivlash",
+  "common.restore": "Qayta faollashtirish",
+  "common.back": "Orqaga",
+  "common.total": "Jami: {count}",
+  "common.noResults": "Hech narsa topilmadi. Qidiruv shartlarini o'zgartiring.",
+  "common.forbidden": "Bu bo'limni ko'rish uchun ruxsatingiz yo'q.",
+  "plan.usage.vehicles": "Transport: {used}/{max}",
+  "plan.limit.text": "{plan} tarifida {max} tagacha transport mumkin. Ko'proq qo'shish uchun tarifni yangilang.",
+  "plan.expired": "Sinov muddati tugagan. Davom etish uchun tarifni yangilang.",
+  "plan.upgrade": "Tarifni yangilash",
+  "plan.trialEnds": "Sinov tugashi: {date}",
+  "expiry.expired": "Muddati o'tgan: {days} kun",
+  "expiry.today": "Bugun tugaydi",
+  "expiry.soon": "{days} kun qoldi",
+  "expiry.ok": "Hujjatlar muddati: {date}",
+  "debt.none": "Qarz yo'q",
+  "debt.owes": "Qarz: {amount}",
+  "debt.credit": "Avans: {amount}",
+  "orderStatus.NEW": "Yangi",
+  "orderStatus.ASSIGNED": "Biriktirilgan",
+  "orderStatus.LOADING": "Yuklanmoqda",
+  "orderStatus.IN_TRANSIT": "Yo'lda",
+  "orderStatus.DELIVERED": "Yetkazildi",
+  "orderStatus.INVOICED": "Hisob-faktura berilgan",
+  "orderStatus.PAID": "To'langan",
+  "orderStatus.CANCELLED": "Bekor qilingan",
+  "clients.title": "Mijozlar",
+  "clients.add": "Mijoz qo'shish",
+  "clients.empty.title": "Hali mijoz yo'q",
+  "clients.empty.text": "Birinchi mijozni qo'shing — buyurtma va hisob-fakturalar shu yerdan boshlanadi.",
+  "clients.search.placeholder": "Nomi, STIR, telefon…",
+  "clients.field.name": "Nomi",
+  "clients.field.legalName": "Yuridik nomi",
+  "clients.field.tin": "STIR (INN)",
+  "clients.field.contactPerson": "Aloqa shaxsi",
+  "clients.field.phone": "Telefon",
+  "clients.field.email": "Email",
+  "clients.field.address": "Manzil",
+  "clients.field.city": "Shahar",
+  "clients.field.notes": "Izoh",
+  "clients.history.title": "Buyurtmalar tarixi",
+  "clients.history.empty": "Bu mijoz uchun hali buyurtma yo'q.",
+  "clients.history.more": "Oxirgi {shown} ta ko'rsatilgan, jami {total} ta.",
+  "vehicles.title": "Transport",
+  "vehicles.add": "Transport qo'shish",
+  "vehicles.empty.title": "Hali transport yo'q",
+  "vehicles.empty.text": "Birinchi transport vositasini qo'shing — keyin uni buyurtmalarga biriktirasiz.",
+  "vehicles.search.placeholder": "Davlat raqami, marka, GPS…",
+  "vehicles.filter.kind": "Turi",
+  "vehicles.filter.allKinds": "Barcha turlar",
+  "vehicles.field.plate": "Davlat raqami",
+  "vehicles.field.kind": "Turi",
+  "vehicles.field.make": "Marka",
+  "vehicles.field.model": "Model",
+  "vehicles.field.year": "Ishlab chiqarilgan yili",
+  "vehicles.field.vin": "VIN",
+  "vehicles.field.capacityKg": "Yuk sig'imi (kg)",
+  "vehicles.field.capacityVolume": "Hajmi (m³)",
+  "vehicles.field.odometer": "Yurgan masofa (km)",
+  "vehicles.field.gpsDeviceId": "GPS qurilma ID",
+  "vehicles.field.notes": "Izoh",
+  "vehicles.capacity": "{kg} kg",
+  "vehicles.noKinds": "Faol transport turi yo'q. Kompaniya egasi turlarni sozlashi kerak.",
+  "drivers.title": "Haydovchilar",
+  "drivers.add": "Haydovchi qo'shish",
+  "drivers.empty.title": "Hali haydovchi yo'q",
+  "drivers.empty.text": "Haydovchini qo'shing va uni tizimdagi foydalanuvchi hisobiga ulang.",
+  "drivers.search.placeholder": "Ismi, telefon, guvohnoma…",
+  "drivers.field.fullName": "F.I.O.",
+  "drivers.field.phone": "Telefon",
+  "drivers.field.licenseNumber": "Guvohnoma raqami",
+  "drivers.field.licenseExpiresAt": "Guvohnoma muddati",
+  "drivers.field.hireDate": "Ishga kirgan sana",
+  "drivers.field.userId": "Tizim foydalanuvchisi",
+  "drivers.field.userNone": "— biriktirilmagan —",
+  "drivers.field.notes": "Izoh",
+  "drivers.linked": "Tizimga ulangan: {name}",
+  "drivers.license": "Guvohnoma: {number}",
+  "apiError.PLAN_LIMIT_REACHED": "Tarif limiti tugadi: {used}/{max}. Tarifni yangilang.",
+  "apiError.SUBSCRIPTION_EXPIRED": "Obuna muddati tugagan. Tarifni yangilang.",
+  "apiError.NO_SUBSCRIPTION": "Faol obuna topilmadi.",
+  "apiError.PLATE_IN_USE": "Bu davlat raqami allaqachon mavjud.",
+  "apiError.GPS_DEVICE_IN_USE": "Bu GPS qurilma boshqa transportga biriktirilgan.",
+  "apiError.TIN_IN_USE": "Bu STIR bilan mijoz allaqachon mavjud.",
+  "apiError.PHONE_IN_USE": "Bu telefon raqami allaqachon mavjud.",
+  "apiError.USER_ALREADY_LINKED": "Bu foydalanuvchi boshqa haydovchiga biriktirilgan.",
+  "apiError.USER_NOT_DRIVER": "Faqat «Haydovchi» rolidagi foydalanuvchini biriktirish mumkin.",
+  "apiError.USER_NOT_FOUND": "Foydalanuvchi topilmadi.",
+  "apiError.KIND_NOT_FOUND": "Transport turi topilmadi.",
+  "apiError.KIND_INACTIVE": "Bu transport turi arxivda.",
+  "apiError.FORBIDDEN": "Bu amal uchun ruxsatingiz yo'q.",
+  "apiError.UNAUTHENTICATED": "Seans tugagan. Qayta kiring.",
+  "apiError.NOT_FOUND": "Yozuv topilmadi.",
+  "apiError.IN_USE": "Bu yozuv ishlatilmoqda, uni o'chirib bo'lmaydi. Arxivlang.",
+  "apiError.VALIDATION_FAILED": "Kiritilgan ma'lumotlarni tekshiring: {fields}",
+  "apiError.DUPLICATE": "Bunday yozuv allaqachon mavjud.",
+  "apiError.GENERIC": "Xatolik yuz berdi. Qayta urinib ko'ring.",
+  "apiError.NETWORK": "Tarmoq xatosi. Ulanishni tekshiring.",
+} as const;
+
+export type AppMessageKey = keyof typeof uz;
+
+const ru: Record<AppMessageKey, string> = {
+  "shell.nav": "Основные разделы",
+  "shell.logout": "Выйти",
+  "nav.clients": "Клиенты",
+  "nav.vehicles": "Транспорт",
+  "nav.drivers": "Водители",
+  "common.search": "Поиск",
+  "common.status": "Статус",
+  "common.status.active": "Активные",
+  "common.status.archived": "Архив",
+  "common.status.all": "Все",
+  "common.apply": "Применить",
+  "common.reset": "Сбросить",
+  "common.save": "Сохранить",
+  "common.saving": "Сохранение…",
+  "common.cancel": "Отмена",
+  "common.edit": "Изменить",
+  "common.archive": "В архив",
+  "common.restore": "Вернуть из архива",
+  "common.back": "Назад",
+  "common.total": "Всего: {count}",
+  "common.noResults": "Ничего не найдено. Измените условия поиска.",
+  "common.forbidden": "У вас нет доступа к этому разделу.",
+  "plan.usage.vehicles": "Транспорт: {used}/{max}",
+  "plan.limit.text": "Тариф «{plan}» позволяет до {max} единиц транспорта. Чтобы добавить больше, обновите тариф.",
+  "plan.expired": "Пробный период закончился. Чтобы продолжить, обновите тариф.",
+  "plan.upgrade": "Обновить тариф",
+  "plan.trialEnds": "Пробный период до: {date}",
+  "expiry.expired": "Просрочено: {days} дн.",
+  "expiry.today": "Истекает сегодня",
+  "expiry.soon": "Осталось {days} дн.",
+  "expiry.ok": "Документы действуют до: {date}",
+  "debt.none": "Долга нет",
+  "debt.owes": "Долг: {amount}",
+  "debt.credit": "Аванс: {amount}",
+  "orderStatus.NEW": "Новый",
+  "orderStatus.ASSIGNED": "Назначен",
+  "orderStatus.LOADING": "Погрузка",
+  "orderStatus.IN_TRANSIT": "В пути",
+  "orderStatus.DELIVERED": "Доставлен",
+  "orderStatus.INVOICED": "Счёт выставлен",
+  "orderStatus.PAID": "Оплачен",
+  "orderStatus.CANCELLED": "Отменён",
+  "clients.title": "Клиенты",
+  "clients.add": "Добавить клиента",
+  "clients.empty.title": "Клиентов пока нет",
+  "clients.empty.text": "Добавьте первого клиента — с него начинаются заказы и счета.",
+  "clients.search.placeholder": "Название, ИНН, телефон…",
+  "clients.field.name": "Название",
+  "clients.field.legalName": "Юридическое название",
+  "clients.field.tin": "ИНН (СТИР)",
+  "clients.field.contactPerson": "Контактное лицо",
+  "clients.field.phone": "Телефон",
+  "clients.field.email": "Email",
+  "clients.field.address": "Адрес",
+  "clients.field.city": "Город",
+  "clients.field.notes": "Заметка",
+  "clients.history.title": "История заказов",
+  "clients.history.empty": "У этого клиента пока нет заказов.",
+  "clients.history.more": "Показаны последние {shown}, всего {total}.",
+  "vehicles.title": "Транспорт",
+  "vehicles.add": "Добавить транспорт",
+  "vehicles.empty.title": "Транспорта пока нет",
+  "vehicles.empty.text": "Добавьте первое транспортное средство — затем его можно назначать на заказы.",
+  "vehicles.search.placeholder": "Госномер, марка, GPS…",
+  "vehicles.filter.kind": "Тип",
+  "vehicles.filter.allKinds": "Все типы",
+  "vehicles.field.plate": "Госномер",
+  "vehicles.field.kind": "Тип",
+  "vehicles.field.make": "Марка",
+  "vehicles.field.model": "Модель",
+  "vehicles.field.year": "Год выпуска",
+  "vehicles.field.vin": "VIN",
+  "vehicles.field.capacityKg": "Грузоподъёмность (кг)",
+  "vehicles.field.capacityVolume": "Объём (м³)",
+  "vehicles.field.odometer": "Пробег (км)",
+  "vehicles.field.gpsDeviceId": "ID GPS-устройства",
+  "vehicles.field.notes": "Заметка",
+  "vehicles.capacity": "{kg} кг",
+  "vehicles.noKinds": "Нет активных типов транспорта. Владелец компании должен настроить типы.",
+  "drivers.title": "Водители",
+  "drivers.add": "Добавить водителя",
+  "drivers.empty.title": "Водителей пока нет",
+  "drivers.empty.text": "Добавьте водителя и свяжите его с учётной записью пользователя.",
+  "drivers.search.placeholder": "Имя, телефон, права…",
+  "drivers.field.fullName": "Ф.И.О.",
+  "drivers.field.phone": "Телефон",
+  "drivers.field.licenseNumber": "Номер прав",
+  "drivers.field.licenseExpiresAt": "Права действуют до",
+  "drivers.field.hireDate": "Дата приёма",
+  "drivers.field.userId": "Пользователь системы",
+  "drivers.field.userNone": "— не привязан —",
+  "drivers.field.notes": "Заметка",
+  "drivers.linked": "Связан с пользователем: {name}",
+  "drivers.license": "Права: {number}",
+  "apiError.PLAN_LIMIT_REACHED": "Лимит тарифа исчерпан: {used}/{max}. Обновите тариф.",
+  "apiError.SUBSCRIPTION_EXPIRED": "Срок подписки истёк. Обновите тариф.",
+  "apiError.NO_SUBSCRIPTION": "Активная подписка не найдена.",
+  "apiError.PLATE_IN_USE": "Такой госномер уже есть.",
+  "apiError.GPS_DEVICE_IN_USE": "Это GPS-устройство привязано к другому транспорту.",
+  "apiError.TIN_IN_USE": "Клиент с таким ИНН уже есть.",
+  "apiError.PHONE_IN_USE": "Такой номер телефона уже есть.",
+  "apiError.USER_ALREADY_LINKED": "Этот пользователь уже привязан к другому водителю.",
+  "apiError.USER_NOT_DRIVER": "Можно привязать только пользователя с ролью «Водитель».",
+  "apiError.USER_NOT_FOUND": "Пользователь не найден.",
+  "apiError.KIND_NOT_FOUND": "Тип транспорта не найден.",
+  "apiError.KIND_INACTIVE": "Этот тип транспорта в архиве.",
+  "apiError.FORBIDDEN": "У вас нет прав на это действие.",
+  "apiError.UNAUTHENTICATED": "Сеанс завершён. Войдите снова.",
+  "apiError.NOT_FOUND": "Запись не найдена.",
+  "apiError.IN_USE": "Запись используется, удалить нельзя. Отправьте её в архив.",
+  "apiError.VALIDATION_FAILED": "Проверьте введённые данные: {fields}",
+  "apiError.DUPLICATE": "Такая запись уже существует.",
+  "apiError.GENERIC": "Произошла ошибка. Попробуйте ещё раз.",
+  "apiError.NETWORK": "Ошибка сети. Проверьте подключение.",
+};
+
+const en: Record<AppMessageKey, string> = {
+  "shell.nav": "Main sections",
+  "shell.logout": "Sign out",
+  "nav.clients": "Clients",
+  "nav.vehicles": "Vehicles",
+  "nav.drivers": "Drivers",
+  "common.search": "Search",
+  "common.status": "Status",
+  "common.status.active": "Active",
+  "common.status.archived": "Archived",
+  "common.status.all": "All",
+  "common.apply": "Apply",
+  "common.reset": "Reset",
+  "common.save": "Save",
+  "common.saving": "Saving…",
+  "common.cancel": "Cancel",
+  "common.edit": "Edit",
+  "common.archive": "Archive",
+  "common.restore": "Restore",
+  "common.back": "Back",
+  "common.total": "Total: {count}",
+  "common.noResults": "Nothing found. Try different search terms.",
+  "common.forbidden": "You do not have access to this section.",
+  "plan.usage.vehicles": "Vehicles: {used}/{max}",
+  "plan.limit.text": "The {plan} plan allows up to {max} vehicles. Upgrade to add more.",
+  "plan.expired": "Your trial has ended. Upgrade your plan to continue.",
+  "plan.upgrade": "Upgrade plan",
+  "plan.trialEnds": "Trial ends: {date}",
+  "expiry.expired": "Expired {days} days ago",
+  "expiry.today": "Expires today",
+  "expiry.soon": "{days} days left",
+  "expiry.ok": "Documents valid until {date}",
+  "debt.none": "No debt",
+  "debt.owes": "Owes: {amount}",
+  "debt.credit": "Credit: {amount}",
+  "orderStatus.NEW": "New",
+  "orderStatus.ASSIGNED": "Assigned",
+  "orderStatus.LOADING": "Loading",
+  "orderStatus.IN_TRANSIT": "In transit",
+  "orderStatus.DELIVERED": "Delivered",
+  "orderStatus.INVOICED": "Invoiced",
+  "orderStatus.PAID": "Paid",
+  "orderStatus.CANCELLED": "Cancelled",
+  "clients.title": "Clients",
+  "clients.add": "Add client",
+  "clients.empty.title": "No clients yet",
+  "clients.empty.text": "Add your first client: orders and invoices start here.",
+  "clients.search.placeholder": "Name, TIN, phone…",
+  "clients.field.name": "Name",
+  "clients.field.legalName": "Legal name",
+  "clients.field.tin": "TIN",
+  "clients.field.contactPerson": "Contact person",
+  "clients.field.phone": "Phone",
+  "clients.field.email": "Email",
+  "clients.field.address": "Address",
+  "clients.field.city": "City",
+  "clients.field.notes": "Notes",
+  "clients.history.title": "Order history",
+  "clients.history.empty": "This client has no orders yet.",
+  "clients.history.more": "Showing the latest {shown} of {total}.",
+  "vehicles.title": "Vehicles",
+  "vehicles.add": "Add vehicle",
+  "vehicles.empty.title": "No vehicles yet",
+  "vehicles.empty.text": "Add your first vehicle, then assign it to orders.",
+  "vehicles.search.placeholder": "Plate, make, GPS…",
+  "vehicles.filter.kind": "Kind",
+  "vehicles.filter.allKinds": "All kinds",
+  "vehicles.field.plate": "Plate number",
+  "vehicles.field.kind": "Kind",
+  "vehicles.field.make": "Make",
+  "vehicles.field.model": "Model",
+  "vehicles.field.year": "Year",
+  "vehicles.field.vin": "VIN",
+  "vehicles.field.capacityKg": "Capacity (kg)",
+  "vehicles.field.capacityVolume": "Volume (m³)",
+  "vehicles.field.odometer": "Odometer (km)",
+  "vehicles.field.gpsDeviceId": "GPS device ID",
+  "vehicles.field.notes": "Notes",
+  "vehicles.capacity": "{kg} kg",
+  "vehicles.noKinds": "There are no active vehicle kinds. The company owner needs to set them up.",
+  "drivers.title": "Drivers",
+  "drivers.add": "Add driver",
+  "drivers.empty.title": "No drivers yet",
+  "drivers.empty.text": "Add a driver and link them to a user account.",
+  "drivers.search.placeholder": "Name, phone, licence…",
+  "drivers.field.fullName": "Full name",
+  "drivers.field.phone": "Phone",
+  "drivers.field.licenseNumber": "Licence number",
+  "drivers.field.licenseExpiresAt": "Licence valid until",
+  "drivers.field.hireDate": "Hire date",
+  "drivers.field.userId": "System user",
+  "drivers.field.userNone": "— not linked —",
+  "drivers.field.notes": "Notes",
+  "drivers.linked": "Linked user: {name}",
+  "drivers.license": "Licence: {number}",
+  "apiError.PLAN_LIMIT_REACHED": "Plan limit reached: {used}/{max}. Upgrade your plan.",
+  "apiError.SUBSCRIPTION_EXPIRED": "Your subscription has expired. Upgrade your plan.",
+  "apiError.NO_SUBSCRIPTION": "No active subscription found.",
+  "apiError.PLATE_IN_USE": "This plate number already exists.",
+  "apiError.GPS_DEVICE_IN_USE": "This GPS device is linked to another vehicle.",
+  "apiError.TIN_IN_USE": "A client with this TIN already exists.",
+  "apiError.PHONE_IN_USE": "This phone number already exists.",
+  "apiError.USER_ALREADY_LINKED": "This user is already linked to another driver.",
+  "apiError.USER_NOT_DRIVER": "Only a user with the Driver role can be linked.",
+  "apiError.USER_NOT_FOUND": "User not found.",
+  "apiError.KIND_NOT_FOUND": "Vehicle kind not found.",
+  "apiError.KIND_INACTIVE": "This vehicle kind is archived.",
+  "apiError.FORBIDDEN": "You are not allowed to do this.",
+  "apiError.UNAUTHENTICATED": "Your session has ended. Sign in again.",
+  "apiError.NOT_FOUND": "Record not found.",
+  "apiError.IN_USE": "This record is in use and cannot be deleted. Archive it instead.",
+  "apiError.VALIDATION_FAILED": "Please check the entered data: {fields}",
+  "apiError.DUPLICATE": "This record already exists.",
+  "apiError.GENERIC": "Something went wrong. Please try again.",
+  "apiError.NETWORK": "Network error. Check your connection.",
+};
+
+export const appMessages: Readonly<Record<AppLocale, Readonly<Record<AppMessageKey, string>>>> = { uz, ru, en };
+
+===== src\components\app\form-panel.tsx =====
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+import {
+  apiErrorText,
+  fieldsToBody,
+  parseApiFailure,
+  type ErrorMessages,
+  type FormField,
+  type FormValues,
+} from "@/lib/app-ui";
+import { useHydrated } from "@/lib/use-hydrated";
+
+interface FormPanelProps {
+  buttonLabel: string;
+  variant: "primary" | "link";
+  endpoint: string;
+  method: "POST" | "PATCH";
+  fields: readonly FormField[];
+  initial: FormValues;
+  errors: ErrorMessages;
+  labels: { save: string; saving: string; cancel: string };
+  testId: string;
+}
+
+const INPUT_CLASS =
+  "w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent";
+
+function inputType(field: FormField): string {
+  if (field.kind === "tel") return "tel";
+  if (field.kind === "email") return "email";
+  if (field.kind === "number") return "number";
+  if (field.kind === "date") return "date";
+  return "text";
+}
+
+export function FormPanel({ buttonLabel, variant, endpoint, method, fields, initial, errors, labels, testId }: FormPanelProps) {
+  const router = useRouter();
+  const hydrated = useHydrated();
+  const [open, setOpen] = useState(false);
+  const [values, setValues] = useState<Record<string, string>>(initial);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  function close(): void {
+    setOpen(false);
+    setError(null);
+    setValues(initial);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    setError(null);
+    setPending(true);
+    try {
+      const response = await fetch(endpoint, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(fieldsToBody(fields, values)),
+      });
+      if (response.ok) {
+        setOpen(false);
+        if (method === "POST") setValues(initial);
+        router.refresh();
+        return;
+      }
+      let data: unknown = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+      setError(apiErrorText(errors, parseApiFailure(data)));
+    } catch {
+      setError(apiErrorText(errors, { code: "NETWORK" }));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const buttonClass =
+    variant === "primary"
+      ? "h-11 rounded-lg bg-accent px-5 font-semibold text-accent-ink hover:brightness-95"
+      : "text-sm font-medium text-muted underline underline-offset-2 hover:text-ink";
+
+  return (
+    <div data-ready={hydrated ? "true" : "false"} className={variant === "primary" ? "" : "inline-block"}>
+      {open ? null : (
+        <button type="button" data-testid={`${testId}-open`} className={buttonClass} onClick={() => setOpen(true)}>
+          {buttonLabel}
+        </button>
+      )}
+      {open ? (
+        <form
+          onSubmit={(event) => void submit(event)}
+          data-testid={`${testId}-form`}
+          className="mt-3 grid gap-3 rounded-2xl border border-line bg-bg p-4 sm:grid-cols-2"
+        >
+          {fields.map((field) => {
+            const id = `${testId}-${field.name}`;
+            const value = values[field.name] ?? "";
+            const onChange = (next: string): void => setValues((current) => ({ ...current, [field.name]: next }));
+            return (
+              <label key={field.name} htmlFor={id} className={`flex flex-col gap-1 text-sm ${field.kind === "textarea" ? "sm:col-span-2" : ""}`}>
+                <span className="font-medium">{field.label}</span>
+                {field.kind === "textarea" ? (
+                  <textarea id={id} data-testid={id} rows={3} maxLength={field.maxLength} value={value} onChange={(event) => onChange(event.target.value)} className={INPUT_CLASS} />
+                ) : field.kind === "select" ? (
+                  <select id={id} data-testid={id} required={field.required} value={value} onChange={(event) => onChange(event.target.value)} className={INPUT_CLASS}>
+                    {field.required === true && value === "" ? <option value="" /> : null}
+                    {(field.options ?? []).map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id={id}
+                    data-testid={id}
+                    type={inputType(field)}
+                    step={field.kind === "number" ? (field.step ?? "1") : undefined}
+                    min={field.kind === "number" ? 0 : undefined}
+                    maxLength={field.maxLength}
+                    required={field.required}
+                    value={value}
+                    onChange={(event) => onChange(event.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                )}
+              </label>
+            );
+          })}
+          {error === null ? null : (
+            <p role="alert" data-testid={`${testId}-error`} className="rounded-lg border border-line bg-surface px-3 py-2 text-sm sm:col-span-2">
+              {error}
+            </p>
+          )}
+          <div className="flex gap-3 sm:col-span-2">
+            <button type="submit" data-testid={`${testId}-submit`} disabled={pending} className="h-10 rounded-lg bg-accent px-5 text-sm font-semibold text-accent-ink hover:brightness-95 disabled:opacity-60">
+              {pending ? labels.saving : labels.save}
+            </button>
+            <button type="button" data-testid={`${testId}-cancel`} onClick={close} className="h-10 rounded-lg border border-line px-4 text-sm hover:border-ink">
+              {labels.cancel}
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
+===== src\lib\app-ui.ts =====
+import type { OrderStatus } from "@prisma/client";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+import type { AppMessageKey } from "@/lib/i18n/app-messages";
+import type { AppLocale } from "@/lib/i18n/locales";
+import { formatMoney, type CurrencyCode } from "@/lib/money";
+
+export type Messages = Readonly<Record<AppMessageKey, string>>;
+export type ErrorMessages = Readonly<Record<string, string>>;
+export type Tone = "danger" | "warning" | "ok" | "muted";
+
+const TONE_CLASSES: Readonly<Record<Tone, string>> = {
+  danger: "border-red-600/40 bg-red-600/10 text-red-700 dark:text-red-300",
+  warning: "border-amber-600/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+  ok: "border-emerald-600/40 bg-emerald-600/10 text-emerald-800 dark:text-emerald-300",
+  muted: "border-line bg-bg text-muted",
+};
+
+export const toneClass = (tone: Tone): string => TONE_CLASSES[tone];
+
+export const ORDER_STATUS_KEYS: Readonly<Record<OrderStatus, AppMessageKey>> = {
+  NEW: "orderStatus.NEW",
+  ASSIGNED: "orderStatus.ASSIGNED",
+  LOADING: "orderStatus.LOADING",
+  IN_TRANSIT: "orderStatus.IN_TRANSIT",
+  DELIVERED: "orderStatus.DELIVERED",
+  INVOICED: "orderStatus.INVOICED",
+  PAID: "orderStatus.PAID",
+  CANCELLED: "orderStatus.CANCELLED",
+};
+
+export function orderTone(status: OrderStatus): Tone {
+  if (status === "PAID" || status === "DELIVERED") return "ok";
+  if (status === "IN_TRANSIT" || status === "LOADING") return "warning";
+  return "muted";
+}
+
+// ───────────── Plan usage ─────────────
+
+export function usagePercent(used: number, max: number): number {
+  if (max <= 0) return 100;
+  return Math.min(100, Math.max(0, Math.round((used / max) * 100)));
+}
+
+// ───────────── Names, links, errors ─────────────
+
+export function localizedName(
+  item: { name: string; nameRu: string | null; nameEn: string | null },
+  locale: AppLocale,
+): string {
+  if (locale === "ru" && item.nameRu !== null) return item.nameRu;
+  if (locale === "en" && item.nameEn !== null) return item.nameEn;
+  return item.name;
+}
+
+/** "/vehicles?q=01A&kindId=k1"; empty values and the default status are left out. */
+export function buildListHref(basePath: string, params: Readonly<Record<string, string | null | undefined>>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === null || value === undefined || value === "") continue;
+    if (key === "status" && value === "active") continue;
+    search.set(key, value);
+  }
+  const text = search.toString();
+  return text === "" ? basePath : `${basePath}?${text}`;
+}
+
+export interface ApiFailure {
+  code: string;
+  used?: number;
+  max?: number;
+  fields?: string[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function parseApiFailure(data: unknown): ApiFailure {
+  if (!isRecord(data) || !isRecord(data.error)) return { code: "GENERIC" };
+  const error = data.error;
+  const failure: ApiFailure = { code: typeof error.code === "string" ? error.code : "GENERIC" };
+  if (typeof error.used === "number") failure.used = error.used;
+  if (typeof error.max === "number") failure.max = error.max;
+  if (Array.isArray(error.issues)) {
+    failure.fields = error.issues.flatMap((issue: unknown) =>
+      isRecord(issue) && typeof issue.path === "string" && issue.path !== "" ? [issue.path] : [],
+    );
+  }
+  return failure;
+}
+
+export function apiErrorText(errors: ErrorMessages, failure: ApiFailure): string {
+  const key = `apiError.${failure.code}`;
+  const template = Object.hasOwn(errors, key) ? errors[key] : errors["apiError.GENERIC"];
+  return fillTemplate(template ?? "", {
+    used: failure.used ?? 0,
+    max: failure.max ?? 0,
+    fields: failure.fields === undefined ? "" : failure.fields.join(", "),
+  }).trim();
+}
+
+/** Only the error texts are sent to client components, which keeps the page payload small. */
+export function pickErrorMessages(messages: Messages): Record<string, string> {
+  const picked: Record<string, string> = {};
+  for (const [key, value] of Object.entries(messages)) {
+    if (key.startsWith("apiError.")) picked[key] = value;
+  }
+  return picked;
+}
+
+// ───────────── Badges ─────────────
+
+export interface ExpiryLike {
+  status: "none" | "ok" | "soon" | "expired";
+  daysLeft: number | null;
+  nextExpiresAt: Date | null;
+}
+
+export function expiryBadge(messages: Messages, expiry: ExpiryLike): { text: string; tone: Tone } | null {
+  const days = expiry.daysLeft ?? 0;
+  switch (expiry.status) {
+    case "none":
+      return null;
+    case "expired":
+      return { text: fillTemplate(messages["expiry.expired"], { days: Math.abs(days) }), tone: "danger" };
+    case "soon":
+      return days === 0
+        ? { text: messages["expiry.today"], tone: "warning" }
+        : { text: fillTemplate(messages["expiry.soon"], { days }), tone: "warning" };
+    case "ok":
+      return {
+        text: fillTemplate(messages["expiry.ok"], { date: expiry.nextExpiresAt?.toISOString().slice(0, 10) ?? "" }),
+        tone: "ok",
+      };
+  }
+}
+
+export interface DebtLineLike {
+  currency: CurrencyCode;
+  debtMinor: bigint;
+}
+
+/** One badge per currency; a negative balance is an advance (credit). Nothing owed gives a single "no debt" badge. */
+export function debtBadges(
+  messages: Messages,
+  locale: AppLocale,
+  lines: readonly DebtLineLike[],
+): Array<{ text: string; tone: Tone }> {
+  if (lines.length === 0) return [{ text: messages["debt.none"], tone: "ok" }];
+  return lines.map((line) =>
+    line.debtMinor > 0n
+      ? { text: fillTemplate(messages["debt.owes"], { amount: formatMoney(line.debtMinor, line.currency, locale) }), tone: "danger" as const }
+      : { text: fillTemplate(messages["debt.credit"], { amount: formatMoney(-line.debtMinor, line.currency, locale) }), tone: "ok" as const },
+  );
+}
+
+// ───────────── Forms ─────────────
+
+export type FieldKind = "text" | "tel" | "email" | "textarea" | "number" | "date" | "select";
+
+export interface FormField {
+  name: string;
+  label: string;
+  kind: FieldKind;
+  required?: boolean;
+  /** Number or select fields: an empty value is sent as null instead of being left out. */
+  nullable?: boolean;
+  step?: string;
+  maxLength?: number;
+  options?: ReadonlyArray<{ value: string; label: string }>;
+}
+
+export type FormValues = Record<string, string>;
+
+export function emptyValues(fields: readonly FormField[]): FormValues {
+  return Object.fromEntries(fields.map((field) => [field.name, ""]));
+}
+
+/**
+ * Text, date, phone and email values are sent as typed (the server turns "" into null).
+ * Numbers are sent as numbers; an unreadable number is sent as text so the server rejects it.
+ */
+export function fieldsToBody(fields: readonly FormField[], values: FormValues): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  for (const field of fields) {
+    const raw = (values[field.name] ?? "").trim();
+    if (field.kind === "number") {
+      if (raw === "") {
+        if (field.nullable === true) body[field.name] = null;
+        continue;
+      }
+      const parsed = Number(raw);
+      body[field.name] = Number.isFinite(parsed) ? parsed : raw;
+    } else if (field.kind === "select") {
+      if (raw === "") {
+        if (field.nullable === true) body[field.name] = null;
+        continue;
+      }
+      body[field.name] = raw;
+    } else {
+      body[field.name] = raw;
+    }
+  }
+  return body;
+}
+
+===== src\lib\auth-paths.ts =====
+export const SESSION_COOKIE = "tms_session";
+export const SIGNUP_COOKIE = "tms_signup";
+export const DEFAULT_AFTER_LOGIN_PATH = "/dashboard";
+
+export const PROTECTED_PREFIXES: readonly string[] = [
+  "/dashboard",
+  "/orders",
+  "/cargo-board",
+  "/schedule",
+  "/clients",
+  "/vehicles",
+  "/drivers",
+  "/documents",
+  "/invoices",
+  "/payments",
+  "/expenses",
+  "/payroll",
+  "/fuel",
+  "/maintenance",
+  "/inventory",
+  "/reports",
+  "/calculator",
+  "/routing",
+  "/tracking",
+  "/map",
+  "/driver",
+  "/notifications",
+  "/onboarding",
+  "/settings",
+  "/settings/billing",
+  "/superadmin",
+];
+
+export function isProtectedPath(pathname: string): boolean {
+  return PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
+/** Only same-site relative paths are accepted as a post-login target (blocks open redirects). */
+export function safeNextPath(value: string | null | undefined): string {
+  if (value === null || value === undefined) return DEFAULT_AFTER_LOGIN_PATH;
+  if (value.length > 300 || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+    return DEFAULT_AFTER_LOGIN_PATH;
+  }
+  if (value === "/api" || value.startsWith("/api/")) return DEFAULT_AFTER_LOGIN_PATH;
+  if ([...value].some((char) => char.charCodeAt(0) < 32)) return DEFAULT_AFTER_LOGIN_PATH;
+  return value;
+}
+
+===== src\app\(app)\vehicles\page.tsx =====
+import { ArchiveButton } from "@/components/app/archive-button";
+import { FormPanel } from "@/components/app/form-panel";
+import {
+  Badge,
+  CARD_CLASS,
+  CardList,
+  EmptyState,
+  FilterBar,
+  ForbiddenNotice,
+  NoResults,
+  PageHeader,
+  PlanUsageBar,
+  SELECT_CLASS,
+} from "@/components/app/ui";
+import { vehicleFields, vehicleInitial } from "@/lib/app-fields";
+import { buildListHref, emptyValues, expiryBadge, localizedName, pickErrorMessages } from "@/lib/app-ui";
+import { appMessages } from "@/lib/i18n/app-messages";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+import { formatPlate } from "@/lib/plate";
+import { canDo, requirePageAccess } from "@/server/domain/page-context";
+import { kindIdFromParams, listQueryFromParams, type PageParams } from "@/server/domain/params";
+import { getPlanUsage } from "@/server/plans/limits";
+import { listVehicles } from "@/server/vehicles/service";
+
+export default async function VehiclesPage({ searchParams }: { searchParams: Promise<PageParams> }) {
+  const access = await requirePageAccess("VEHICLES", "VIEW");
+  const m = appMessages[access.locale];
+  if (!access.allowed) return <ForbiddenNotice messages={m} />;
+
+  const { ctx } = access;
+  const params = await searchParams;
+  const query = { ...listQueryFromParams(params), kindId: kindIdFromParams(params) };
+  const [page, allKinds, canEdit, usage] = await Promise.all([
+    listVehicles(ctx.deps, ctx.companyId, query),
+    ctx.deps.vehicleKinds.list(ctx.companyId, "all"),
+    canDo(ctx, "VEHICLES", "EDIT"),
+    getPlanUsage(ctx.deps.plans, ctx.companyId, ctx.deps.now()).catch(() => null),
+  ]);
+
+  const activeKinds = allKinds.filter((kind) => kind.isActive);
+  const fields = vehicleFields(m, ctx.locale, activeKinds);
+  const errors = pickErrorMessages(m);
+  const labels = { save: m["common.save"], saving: m["common.saving"], cancel: m["common.cancel"] };
+  const filtered = query.q !== null || query.status !== "active" || query.kindId !== null;
+  const canAdd = canEdit && activeKinds.length > 0 && usage?.status !== "EXPIRED" && (usage === null || usage.vehicles.used < usage.vehicles.max);
+  const firstKind = activeKinds[0];
+  const addInitial = { ...emptyValues(fields), kindId: firstKind?.id ?? "" };
+
+  const addPanel = canAdd ? (
+    <FormPanel
+      buttonLabel={m["vehicles.add"]}
+      variant="primary"
+      endpoint="/api/vehicles"
+      method="POST"
+      fields={fields}
+      initial={addInitial}
+      errors={errors}
+      labels={labels}
+      testId="add-vehicle"
+    />
+  ) : null;
+
+  const usageBar =
+    usage === null ? null : (
+      <PlanUsageBar
+        messages={m}
+        used={usage.vehicles.used}
+        max={usage.vehicles.max}
+        status={usage.status}
+        planName={usage.plan.name}
+        trialEndsAt={usage.trialEndsAt === null ? null : usage.trialEndsAt.toISOString().slice(0, 10)}
+      />
+    );
+
+  if (page.total === 0 && !filtered) {
+    return (
+      <>
+        {usageBar}
+        <EmptyState title={m["vehicles.empty.title"]} text={activeKinds.length === 0 ? m["vehicles.noKinds"] : m["vehicles.empty.text"]}>
+          {addPanel}
+        </EmptyState>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader title={m["vehicles.title"]} total={page.total} messages={m} action={addPanel} />
+      {usageBar}
+      <FilterBar action="/vehicles" q={query.q} status={query.status} placeholder={m["vehicles.search.placeholder"]} messages={m}>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["vehicles.filter.kind"]}</span>
+          <select name="kindId" defaultValue={query.kindId ?? ""} data-testid="filter-kind" className={SELECT_CLASS}>
+            <option value="">{m["vehicles.filter.allKinds"]}</option>
+            {allKinds.map((kind) => (
+              <option key={kind.id} value={kind.id}>
+                {localizedName(kind, ctx.locale)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </FilterBar>
+      {page.items.length === 0 ? (
+        <NoResults messages={m} resetHref={buildListHref("/vehicles", {})} />
+      ) : (
+        <CardList>
+          {page.items.map(({ vehicle, expiry }) => {
+            const badge = expiryBadge(m, expiry);
+            return (
+              <li key={vehicle.id} data-testid="vehicle-card" className={CARD_CLASS}>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-2xl font-bold tracking-wide" data-testid="vehicle-plate">
+                      {formatPlate(vehicle.plate)}
+                    </p>
+                    <p className="text-sm text-muted">{localizedName(vehicle.kind, ctx.locale)}</p>
+                  </div>
+                  {vehicle.isActive ? null : <Badge tone="muted">{m["common.status.archived"]}</Badge>}
+                </div>
+                <p className="text-sm">
+                  {[vehicle.make, vehicle.model, vehicle.year === null ? null : String(vehicle.year)]
+                    .filter((part): part is string => part !== null)
+                    .join(" ")}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Badge tone="muted">{fillTemplate(m["vehicles.capacity"], { kg: vehicle.capacityKg })}</Badge>
+                  {vehicle.gpsDeviceId === null ? null : <Badge tone="muted">GPS · {vehicle.gpsDeviceId}</Badge>}
+                  {badge === null ? null : (
+                    <Badge tone={badge.tone} testId="expiry-badge">
+                      {badge.text}
+                    </Badge>
+                  )}
+                </div>
+                {canEdit ? (
+                  <div className="flex flex-wrap items-start gap-4">
+                    <FormPanel
+                      buttonLabel={m["common.edit"]}
+                      variant="link"
+                      endpoint={`/api/vehicles/${vehicle.id}`}
+                      method="PATCH"
+                      fields={fields}
+                      initial={vehicleInitial(vehicle)}
+                      errors={errors}
+                      labels={labels}
+                      testId={`edit-vehicle-${vehicle.id}`}
+                    />
+                    <ArchiveButton
+                      endpoint={`/api/vehicles/${vehicle.id}`}
+                      isActive={vehicle.isActive}
+                      archiveLabel={m["common.archive"]}
+                      restoreLabel={m["common.restore"]}
+                      errors={errors}
+                      testId={`vehicle-${vehicle.id}`}
+                    />
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </CardList>
+      )}
+    </>
+  );
+}
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\vehicles\page.tsx

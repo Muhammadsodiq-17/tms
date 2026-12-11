@@ -1,0 +1,108 @@
+﻿
+
+===== src\server\plans\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { hasFeature as hasFeatureWith } from "./entitlements";
+import type { EntitlementDeps, Feature } from "./ports";
+import { createPrismaEntitlementRepo } from "./prisma-repos";
+
+let cached: EntitlementDeps | undefined;
+
+/** Composition root of the plans module. Nothing touches the database until the first call. */
+export function getEntitlementDeps(): EntitlementDeps {
+  if (cached !== undefined) return cached;
+  cached = {
+    entitlements: createPrismaEntitlementRepo(prisma),
+    now: () => new Date(),
+  };
+  return cached;
+}
+
+/** The gate every gated module calls: `hasFeature(companyId, "gps")`. companyId comes from the session or a verified key. */
+export function hasFeature(companyId: string, feature: Feature): Promise<boolean> {
+  return hasFeatureWith(getEntitlementDeps(), companyId, feature);
+}
+
+===== src\server\plans\writable.ts =====
+import { requireCompany, type GuardDeps } from "@/server/auth/guards";
+import { assertWritable } from "./entitlements";
+import type { EntitlementRepo } from "./ports";
+
+export interface WritableDeps extends Pick<GuardDeps, "sessions" | "users"> {
+  readonly now?: () => Date;
+  /** Module deps without entitlements are not checked: requireWritable does nothing for them. */
+  readonly entitlements?: EntitlementRepo;
+}
+
+/**
+ * Opt-in write block for an expired company. Call it right after the permission check:
+ *   const ctx = await requirePermission("VEHICLES", "EDIT")(request, deps);
+ *   await requireWritable(request, deps, ctx);
+ * The company comes from the verified ctx or from the session, never from the request.
+ * Throws 402 SUBSCRIPTION_EXPIRED (or NO_SUBSCRIPTION). Reads are never blocked.
+ */
+export async function requireWritable(
+  request: Request,
+  deps: WritableDeps,
+  ctx?: { readonly companyId: string },
+): Promise<void> {
+  const entitlements = deps.entitlements;
+  if (entitlements === undefined) return;
+  const companyId = ctx?.companyId ?? (await requireCompany(request, deps)).companyId;
+  await assertWritable({ entitlements, now: deps.now ?? (() => new Date()) }, companyId);
+}
+
+===== src\app\(app)\layout.tsx =====
+import { cookies } from "next/headers";
+import type { ReactNode } from "react";
+import { LocaleSwitcher } from "@/components/locale-switcher";
+import { LogoutButton } from "@/components/app/logout-button";
+import { NavLinks } from "@/components/app/nav-links";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { appMessages } from "@/lib/i18n/app-messages";
+import { LOCALE_COOKIE, createTranslator, resolveLocale } from "@/lib/i18n";
+
+export default async function AppLayout({ children }: Readonly<{ children: ReactNode }>) {
+  const store = await cookies();
+  const locale = resolveLocale(store.get(LOCALE_COOKIE)?.value);
+  const t = createTranslator(locale);
+  const m = appMessages[locale];
+
+  return (
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-40 border-b border-line bg-bg/90 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+          <a href="/" className="flex items-center gap-2 font-semibold tracking-tight">
+            <span aria-hidden="true" className="grid h-8 w-8 place-items-center rounded-md bg-road text-sm font-bold text-road-dash">
+              {t("app.name").charAt(0)}
+            </span>
+            <span>{t("app.name")}</span>
+          </a>
+          <div className="flex items-center gap-2">
+            <LocaleSwitcher
+              current={locale}
+              groupLabel={t("locale.group")}
+              names={{ uz: t("locale.uz"), ru: t("locale.ru"), en: t("locale.en") }}
+            />
+            <ThemeToggle
+              groupLabel={t("theme.group")}
+              labels={{ light: t("theme.light"), dark: t("theme.dark"), system: t("theme.system") }}
+            />
+            <LogoutButton label={m["shell.logout"]} />
+          </div>
+          <div className="w-full">
+            <NavLinks
+              label={m["shell.nav"]}
+              items={[
+                { href: "/clients", label: m["nav.clients"] },
+                { href: "/vehicles", label: m["nav.vehicles"] },
+                { href: "/drivers", label: m["nav.drivers"] },
+              ]}
+            />
+          </div>
+        </div>
+      </header>
+      <main className="mx-auto max-w-6xl space-y-5 px-4 py-6">{children}</main>
+    </div>
+  );
+}

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ArchiveButton } from "@/components/app/archive-button";
 import { FormPanel } from "@/components/app/form-panel";
 import {
@@ -111,7 +112,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Pro
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="text-2xl font-bold tracking-wide" data-testid="vehicle-plate">
-                      {formatPlate(vehicle.plate)}
+                      <Link href={`/vehicles/${vehicle.id}`} className="underline-offset-4 hover:underline">{formatPlate(vehicle.plate)}</Link>
                     </p>
                     <p className="text-sm text-muted">{localizedName(vehicle.kind, ctx.locale)}</p>
                   </div>

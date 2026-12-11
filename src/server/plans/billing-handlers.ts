@@ -114,6 +114,9 @@ export function handleActivatePlan(request: Request, deps: BillingDeps): Promise
       throw new ApiError(409, "PLAN_NOT_PURCHASABLE", { planCode: plan.code, contact: plan.code === "ENTERPRISE" });
     }
     if (deps.payments.name === "stub" && !deps.allowStubActivation) throw new ApiError(403, "STUB_NOT_ALLOWED");
+    if ((await getSubscriptionState(deps, ctx.companyId)) === null) {
+      throw new ApiError(402, "NO_SUBSCRIPTION", { upgrade: true });
+    }
 
     const now = deps.now();
     const checkout = await deps.payments.createCheckout({

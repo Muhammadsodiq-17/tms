@@ -1,0 +1,3460 @@
+﻿
+===== model names =====
+Company, User, RolePermission, Client, VehicleKind, Vehicle, Driver, CargoCategory, CargoVehicleRule, Order, OrderEvent, Document, DocumentPolicy, Expense, FuelLog, MaintenanceRecord, PayrollEntry, Invoice, InvoiceItem, Payment, ExchangeRate, ExchangeRateHistory, GpsIntegration, GpsPoint, TrackingLink, RateCard, RoutePlan, InventoryItem, StockMovement, Plan, AddOn, Subscription, SubscriptionAddOn, OnboardingProgress, TourProgress, ImportJob, Notification, NotificationPreference, TelegramLink, PushSubscription, SmsLog, AuditLog, AddOnLead
+
+===== model Expense =====
+model Expense {
+  id          String          @id @default(cuid())
+  companyId   String
+  category    ExpenseCategory
+  amountMinor BigInt
+  currency    Currency
+  incurredAt  DateTime
+  description String?
+  receiptKey  String?
+  orderId     String?
+  vehicleId   String?
+  driverId    String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order             Order?             @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  vehicle           Vehicle?           @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver            Driver?            @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  fuelLog           FuelLog?
+  maintenanceRecord MaintenanceRecord?
+
+  @@index([companyId, incurredAt])
+  @@index([companyId, category])
+  @@index([companyId, orderId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, driverId])
+}
+
+===== model RateCard =====
+model RateCard {
+  id                 String    @id @default(cuid())
+  companyId          String
+  name               String
+  clientId           String?
+  cargoCategoryId    String?
+  vehicleKindId      String?
+  originCountry      String    @default("UZ")
+  originCity         String?
+  destinationCountry String    @default("UZ")
+  destinationCity    String?
+  currency           Currency
+  basePriceMinor     BigInt    @default(0)
+  pricePerKmMinor    BigInt    @default(0)
+  pricePerKgMinor    BigInt    @default(0)
+  minPriceMinor      BigInt    @default(0)
+  validFrom          DateTime?
+  validTo            DateTime?
+  isActive           Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client        Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  cargoCategory CargoCategory? @relation(fields: [cargoCategoryId], references: [id], onDelete: SetNull)
+  vehicleKind   VehicleKind?   @relation(fields: [vehicleKindId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, originCity, destinationCity])
+  @@index([companyId, isActive])
+}
+
+===== model Payroll =====
+YO'Q
+
+===== model PayrollEntry =====
+model PayrollEntry {
+  id              String    @id @default(cuid())
+  companyId       String
+  driverId        String
+  periodStart     DateTime
+  periodEnd       DateTime
+  currency        Currency
+  basePayMinor    BigInt
+  tripCount       Int       @default(0)
+  perTripPayMinor BigInt    @default(0) // rate per trip
+  deductionsMinor BigInt    @default(0)
+  netPayMinor     BigInt // snapshot: base + tripCount * perTrip - deductions
+  paidAt          DateTime?
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  driver  Driver  @relation(fields: [driverId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, driverId, periodStart, periodEnd])
+  @@index([companyId, periodStart])
+}
+
+===== model Driver =====
+model Driver {
+  id                     String    @id @default(cuid())
+  companyId              String
+  userId                 String?   @unique
+  fullName               String
+  phone                  String
+  licenseNumber          String?
+  licenseExpiresAt       DateTime?
+  hireDate               DateTime?
+  payCurrency            Currency  @default(UZS)
+  defaultBasePayMinor    BigInt    @default(0)
+  defaultPerTripPayMinor BigInt    @default(0)
+  isActive               Boolean   @default(true)
+  notes                  String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  company        Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user           User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  orders         Order[]
+  documents      Document[]
+  expenses       Expense[]
+  fuelLogs       FuelLog[]
+  payrollEntries PayrollEntry[]
+  gpsPoints      GpsPoint[]
+  routePlans     RoutePlan[]
+
+  @@unique([companyId, phone])
+  @@index([companyId, isActive])
+}
+
+===== model Order =====
+model Order {
+  id                 String      @id @default(cuid())
+  companyId          String
+  number             String
+  type               OrderType
+  status             OrderStatus @default(NEW)
+  clientId           String
+  vehicleId          String?
+  driverId           String?
+  cargoCategoryId    String
+  cargoDescription   String
+  weightKg           Int
+  volumeM3           Decimal?    @db.Decimal(10, 2)
+  priceMinor         BigInt
+  currency           Currency
+  originCountry      String      @default("UZ")
+  originCity         String
+  originAddress      String?
+  originLat          Float?
+  originLng          Float?
+  destinationCountry String      @default("UZ")
+  destinationCity    String
+  destinationAddress String?
+  destinationLat     Float?
+  destinationLng     Float?
+  plannedPickupAt    DateTime
+  plannedDeliveryAt  DateTime
+  actualPickupAt     DateTime?
+  actualDeliveryAt   DateTime?
+  borderCrossing     String? // INTERNATIONAL only (validated in service)
+  customsNotes       String? // INTERNATIONAL only
+  cmrNumber          String? // INTERNATIONAL only
+  notes              String?
+  cancelledAt        DateTime?
+  cancelReason       String?
+  createdById        String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client        Client         @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  vehicle       Vehicle?       @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver        Driver?        @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  cargoCategory CargoCategory  @relation(fields: [cargoCategoryId], references: [id], onDelete: Restrict)
+  createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  events        OrderEvent[]
+  documents     Document[]
+  expenses      Expense[]
+  fuelLogs      FuelLog[]
+  invoiceItems  InvoiceItem[]
+  trackingLinks TrackingLink[]
+  routePlans    RoutePlan[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([companyId, type])
+  @@index([companyId, clientId])
+  @@index([companyId, driverId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, plannedPickupAt])
+  @@index([companyId, cmrNumber])
+}
+
+===== model Vehicle =====
+model Vehicle {
+  id               String   @id @default(cuid())
+  companyId        String
+  kindId           String
+  plate            String
+  make             String?
+  model            String?
+  year             Int?
+  vin              String?
+  capacityKg       Int
+  capacityVolumeM3 Decimal? @db.Decimal(10, 2)
+  odometerKm       Int      @default(0)
+  gpsDeviceId      String?
+  isActive         Boolean  @default(true)
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  kind               VehicleKind         @relation(fields: [kindId], references: [id], onDelete: Restrict)
+  orders             Order[]
+  documents          Document[]
+  expenses           Expense[]
+  fuelLogs           FuelLog[]
+  maintenanceRecords MaintenanceRecord[]
+  gpsPoints          GpsPoint[]
+  routePlans         RoutePlan[]
+  stockMovements     StockMovement[]
+
+  @@unique([companyId, plate])
+  @@unique([companyId, gpsDeviceId])
+  @@index([companyId, kindId])
+  @@index([companyId, isActive])
+}
+
+===== model Client =====
+model Client {
+  id            String   @id @default(cuid())
+  companyId     String
+  name          String
+  legalName     String?
+  tin           String?
+  contactPerson String?
+  phone         String?
+  email         String?
+  address       String?
+  city          String?
+  country       String   @default("UZ")
+  notes         String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  orders    Order[]
+  invoices  Invoice[]
+  documents Document[]
+  rateCards RateCard[]
+
+  @@unique([companyId, tin])
+  @@index([companyId, name])
+  @@index([companyId, isActive])
+}
+
+===== model AuditLog =====
+model AuditLog {
+  id         String   @id @default(cuid())
+  companyId  String? // null only for platform-level SUPERADMIN actions
+  actorId    String?
+  actorRole  Role?
+  action     String
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  actor   User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([companyId, entityType, entityId])
+  @@index([actorId])
+}
+
+===== enum ExpenseCategory =====
+enum ExpenseCategory {
+  FUEL
+  TOLL
+  REPAIR
+  SALARY
+  CUSTOMS
+  OTHER
+}
+
+===== enum PermissionArea =====
+enum PermissionArea {
+  ORDERS
+  DRIVERS
+  VEHICLES
+  CLIENTS
+  FINANCE
+  REPORTS
+  DOCUMENTS
+  INVENTORY
+  SCHEDULE
+  CARGO_BOARD
+  ROUTING
+  SETTINGS
+  USERS
+}
+
+===== enum OrderStatus =====
+enum OrderStatus {
+  NEW
+  ASSIGNED
+  LOADING
+  IN_TRANSIT
+  DELIVERED
+  INVOICED
+  PAID
+  CANCELLED
+}
+
+===== src\server\plans\writable.ts =====
+import { requireCompany, type GuardDeps } from "@/server/auth/guards";
+import { assertWritable } from "./entitlements";
+import type { EntitlementRepo } from "./ports";
+
+export interface WritableDeps extends Pick<GuardDeps, "sessions" | "users"> {
+  readonly now?: () => Date;
+  /** Module deps without entitlements are not checked: requireWritable does nothing for them. */
+  readonly entitlements?: EntitlementRepo;
+}
+
+/**
+ * Opt-in write block for an expired company. Call it right after the permission check:
+ *   const ctx = await requirePermission("VEHICLES", "EDIT")(request, deps);
+ *   await requireWritable(request, deps, ctx);
+ * The company comes from the verified ctx or from the session, never from the request.
+ * Throws 402 SUBSCRIPTION_EXPIRED (or NO_SUBSCRIPTION). Reads are never blocked.
+ */
+export async function requireWritable(
+  request: Request,
+  deps: WritableDeps,
+  ctx?: { readonly companyId: string },
+): Promise<void> {
+  const entitlements = deps.entitlements;
+  if (entitlements === undefined) return;
+  const companyId = ctx?.companyId ?? (await requireCompany(request, deps)).companyId;
+  await assertWritable({ entitlements, now: deps.now ?? (() => new Date()) }, companyId);
+}
+
+===== src\server\domain\ports.ts =====
+import type {
+  Client,
+  Currency,
+  DocumentType,
+  InvoiceStatus,
+  OrderStatus,
+  OrderType,
+  SubscriptionStatus,
+  VehicleKind,
+} from "@prisma/client";
+import type { GuardDeps } from "@/server/auth/guards";
+import type { EntitlementRepo } from "@/server/plans/ports";
+
+export type ActiveFilter = "active" | "archived" | "all";
+export interface ListQuery {
+  q: string | null;
+  status: ActiveFilter;
+  limit: number;
+  offset: number;
+}
+export interface Page<T> {
+  items: T[];
+  total: number;
+}
+export type DeleteResult = "deleted" | "not_found" | "in_use";
+
+// Every method takes companyId first and only ever touches that company's rows.
+
+// ───── Clients ─────
+export type ClientRecord = Client;
+export type ClientInput = Omit<Client, "id" | "companyId" | "createdAt" | "updatedAt">;
+
+/** One invoice with the sum of its non-voided payments, already in the invoice currency. */
+export interface InvoiceDebtRow {
+  clientId: string;
+  currency: Currency;
+  status: InvoiceStatus;
+  totalMinor: bigint;
+  paidMinor: bigint;
+}
+
+export interface OrderSummary {
+  id: string;
+  number: string;
+  type: OrderType;
+  status: OrderStatus;
+  originCity: string;
+  destinationCity: string;
+  priceMinor: bigint;
+  currency: Currency;
+  plannedPickupAt: Date;
+}
+
+export interface ClientRepo {
+  list(companyId: string, query: ListQuery): Promise<Page<ClientRecord>>;
+  findById(companyId: string, id: string): Promise<ClientRecord | null>;
+  create(companyId: string, input: ClientInput): Promise<ClientRecord>;
+  update(companyId: string, id: string, patch: Partial<ClientInput>): Promise<ClientRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+  invoiceRows(companyId: string, clientIds: readonly string[]): Promise<InvoiceDebtRow[]>;
+  recentOrders(companyId: string, clientId: string, limit: number): Promise<Page<OrderSummary>>;
+}
+
+// ───── Vehicle kinds ─────
+export type VehicleKindRecord = VehicleKind;
+export interface VehicleKindInput {
+  code: string;
+  name: string;
+  nameRu: string | null;
+  nameEn: string | null;
+  sortOrder: number;
+  isActive: boolean;
+}
+export interface VehicleKindRepo {
+  list(companyId: string, status: ActiveFilter): Promise<VehicleKindRecord[]>;
+  findById(companyId: string, id: string): Promise<VehicleKindRecord | null>;
+  create(companyId: string, input: VehicleKindInput): Promise<VehicleKindRecord>;
+  update(companyId: string, id: string, patch: Partial<Omit<VehicleKindInput, "code">>): Promise<VehicleKindRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+}
+
+// ───── Vehicles ─────
+export interface KindSummary {
+  id: string;
+  code: string;
+  name: string;
+  nameRu: string | null;
+  nameEn: string | null;
+}
+export interface VehicleInput {
+  kindId: string;
+  plate: string;
+  make: string | null;
+  model: string | null;
+  year: number | null;
+  vin: string | null;
+  capacityKg: number;
+  capacityVolumeM3: number | null;
+  odometerKm: number;
+  gpsDeviceId: string | null;
+  isActive: boolean;
+  notes: string | null;
+}
+export interface VehicleRecord extends VehicleInput {
+  id: string;
+  companyId: string;
+  kind: KindSummary;
+}
+export interface VehicleListQuery extends ListQuery {
+  kindId: string | null;
+}
+export type VehicleCreateResult = { ok: true; vehicle: VehicleRecord } | { ok: false; used: number };
+export interface VehicleRepo {
+  list(companyId: string, query: VehicleListQuery): Promise<Page<VehicleRecord>>;
+  findById(companyId: string, id: string): Promise<VehicleRecord | null>;
+  /** Counts and inserts in one transaction under a company lock, so parallel requests cannot overshoot the limit. */
+  createWithinLimit(companyId: string, input: VehicleInput, maxActive: number | null): Promise<VehicleCreateResult>;
+  update(companyId: string, id: string, patch: Partial<VehicleInput>): Promise<VehicleRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+}
+
+// ───── Drivers ─────
+export interface LinkedUser {
+  id: string;
+  fullName: string;
+  phone: string | null;
+}
+export interface DriverInput {
+  fullName: string;
+  phone: string;
+  licenseNumber: string | null;
+  licenseExpiresAt: Date | null;
+  hireDate: Date | null;
+  userId: string | null;
+  isActive: boolean;
+  notes: string | null;
+}
+export interface DriverRecord extends DriverInput {
+  id: string;
+  companyId: string;
+  user: LinkedUser | null;
+}
+export interface DriverRepo {
+  list(companyId: string, query: ListQuery): Promise<Page<DriverRecord>>;
+  findById(companyId: string, id: string): Promise<DriverRecord | null>;
+  findByUserId(companyId: string, userId: string): Promise<DriverRecord | null>;
+  create(companyId: string, input: DriverInput): Promise<DriverRecord>;
+  update(companyId: string, id: string, patch: Partial<DriverInput>): Promise<DriverRecord | null>;
+  delete(companyId: string, id: string): Promise<DeleteResult>;
+  /** Users with role DRIVER (pending or active) that have no driver profile yet. */
+  listLinkableUsers(companyId: string): Promise<LinkedUser[]>;
+}
+
+// ───── Documents ─────
+export type DocumentOwner = "vehicle" | "driver";
+export interface ExpiringDocument {
+  id: string;
+  type: DocumentType;
+  title: string;
+  expiresAt: Date;
+  vehicleId: string | null;
+  driverId: string | null;
+  clientId: string | null;
+  orderId: string | null;
+}
+export interface DocumentRepo {
+  earliestExpiryByOwner(companyId: string, owner: DocumentOwner, ids: readonly string[]): Promise<Map<string, Date>>;
+  warnDays(companyId: string): Promise<number>;
+  /** Documents (not deleted) whose expiry is on or before `until`, including already expired ones. */
+  listExpiring(companyId: string, until: Date): Promise<ExpiringDocument[]>;
+}
+
+// ───── Plans ─────
+export interface SubscriptionRecord {
+  status: SubscriptionStatus;
+  trialEndsAt: Date | null;
+  currentPeriodEnd: Date;
+  plan: { code: string; name: string; maxVehicles: number; maxUsers: number | null };
+}
+export interface PlanRepo {
+  subscription(companyId: string): Promise<SubscriptionRecord | null>;
+  countActiveVehicles(companyId: string): Promise<number>;
+  /** Pending and active users: an open invitation holds a seat. */
+  countSeatUsers(companyId: string): Promise<number>;
+}
+
+export interface DomainDeps extends GuardDeps {
+  readonly appUrl: string;
+  readonly now: () => Date;
+  readonly clients: ClientRepo;
+  readonly vehicleKinds: VehicleKindRepo;
+  readonly vehicles: VehicleRepo;
+  readonly drivers: DriverRepo;
+  readonly documents: DocumentRepo;
+  readonly plans: PlanRepo;
+  readonly entitlements?: EntitlementRepo;
+}
+
+===== src\server\domain\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { getDeps } from "@/server/deps";
+import type { DomainDeps } from "./ports";
+import { createDomainRepos } from "./prisma-repos";
+import { createPrismaEntitlementRepo } from "@/server/plans/prisma-repos";
+
+let cached: DomainDeps | undefined;
+
+/** Reuses the sessions, users and permission engine of the auth composition root. */
+export function getDomainDeps(): DomainDeps {
+  if (cached !== undefined) return cached;
+  const auth = getDeps();
+  cached = {
+    sessions: auth.sessions,
+    users: auth.users,
+    engine: auth.engine,
+    now: auth.now,
+    get appUrl() {
+      return auth.appUrl;
+    },
+    entitlements: createPrismaEntitlementRepo(prisma),
+    ...createDomainRepos(prisma),
+  };
+  return cached;
+}
+
+===== src\server\domain\prisma-repos.ts =====
+import { Prisma } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
+import { normalizePlate } from "@/lib/plate";
+import { ApiError } from "@/server/http";
+import { DEFAULT_WARN_DAYS } from "@/server/documents/expiry";
+import type { ActiveFilter, DeleteResult, DomainDeps, ListQuery, VehicleRecord } from "./ports";
+
+type Repos = Pick<DomainDeps, "clients" | "vehicleKinds" | "vehicles" | "drivers" | "documents" | "plans">;
+
+const activeWhere = (status: ActiveFilter): { isActive?: boolean } =>
+  status === "all" ? {} : { isActive: status === "active" };
+
+/** Turns a unique-constraint failure into a 409 with a readable code. */
+function conflict(error: unknown, codes: Readonly<Record<string, string>>): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+    const target = error.meta?.target;
+    const fields = Array.isArray(target) ? target.map(String) : typeof target === "string" ? [target] : [];
+    for (const [field, code] of Object.entries(codes)) {
+      if (fields.some((name) => name.includes(field))) throw new ApiError(409, code);
+    }
+    throw new ApiError(409, "DUPLICATE");
+  }
+  throw error;
+}
+
+const isInUse = (error: unknown): boolean =>
+  error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2003" || error.code === "P2014");
+
+async function deleteScoped(run: () => Promise<{ count: number }>): Promise<DeleteResult> {
+  try {
+    return (await run()).count === 0 ? "not_found" : "deleted";
+  } catch (error) {
+    if (isInUse(error)) return "in_use";
+    throw error;
+  }
+}
+
+const kindSelect = { id: true, code: true, name: true, nameRu: true, nameEn: true } satisfies Prisma.VehicleKindSelect;
+const vehicleInclude = { kind: { select: kindSelect } } satisfies Prisma.VehicleInclude;
+type VehicleRow = Prisma.VehicleGetPayload<{ include: typeof vehicleInclude }>;
+
+function toVehicle(row: VehicleRow): VehicleRecord {
+  return {
+    id: row.id,
+    companyId: row.companyId,
+    kindId: row.kindId,
+    kind: row.kind,
+    plate: row.plate,
+    make: row.make,
+    model: row.model,
+    year: row.year,
+    vin: row.vin,
+    capacityKg: row.capacityKg,
+    capacityVolumeM3: row.capacityVolumeM3 === null ? null : row.capacityVolumeM3.toNumber(),
+    odometerKm: row.odometerKm,
+    gpsDeviceId: row.gpsDeviceId,
+    isActive: row.isActive,
+    notes: row.notes,
+  };
+}
+
+const driverSelect = {
+  id: true,
+  companyId: true,
+  userId: true,
+  fullName: true,
+  phone: true,
+  licenseNumber: true,
+  licenseExpiresAt: true,
+  hireDate: true,
+  isActive: true,
+  notes: true,
+  user: { select: { id: true, fullName: true, phone: true } },
+} satisfies Prisma.DriverSelect;
+
+const VEHICLE_CONFLICTS = { plate: "PLATE_IN_USE", gpsDeviceId: "GPS_DEVICE_IN_USE" };
+const DRIVER_CONFLICTS = { userId: "USER_ALREADY_LINKED", phone: "PHONE_IN_USE" };
+
+export function createDomainRepos(prisma: PrismaClient): Repos {
+  const clients: Repos["clients"] = {
+    async list(companyId, query: ListQuery) {
+      const where: Prisma.ClientWhereInput = { companyId, ...activeWhere(query.status) };
+      if (query.q !== null) {
+        where.OR = [
+          { name: { contains: query.q, mode: "insensitive" } },
+          { legalName: { contains: query.q, mode: "insensitive" } },
+          { tin: { contains: query.q, mode: "insensitive" } },
+          { phone: { contains: query.q } },
+          { contactPerson: { contains: query.q, mode: "insensitive" } },
+        ];
+      }
+      const [items, total] = await prisma.$transaction([
+        prisma.client.findMany({ where, orderBy: { name: "asc" }, skip: query.offset, take: query.limit }),
+        prisma.client.count({ where }),
+      ]);
+      return { items, total };
+    },
+    findById: (companyId, id) => prisma.client.findFirst({ where: { id, companyId } }),
+    async create(companyId, input) {
+      try {
+        return await prisma.client.create({ data: { companyId, ...input } });
+      } catch (error) {
+        return conflict(error, { tin: "TIN_IN_USE" });
+      }
+    },
+    async update(companyId, id, patch) {
+      try {
+        const result = await prisma.client.updateMany({ where: { id, companyId }, data: patch });
+        if (result.count === 0) return null;
+      } catch (error) {
+        return conflict(error, { tin: "TIN_IN_USE" });
+      }
+      return prisma.client.findFirst({ where: { id, companyId } });
+    },
+    delete: (companyId, id) => deleteScoped(() => prisma.client.deleteMany({ where: { id, companyId } })),
+    async invoiceRows(companyId, clientIds) {
+      if (clientIds.length === 0) return [];
+      const rows = await prisma.invoice.findMany({
+        where: { companyId, clientId: { in: [...clientIds] } },
+        select: {
+          clientId: true,
+          currency: true,
+          status: true,
+          totalMinor: true,
+          payments: { where: { companyId, voidedAt: null }, select: { appliedMinor: true } },
+        },
+      });
+      return rows.map((row) => ({
+        clientId: row.clientId,
+        currency: row.currency,
+        status: row.status,
+        totalMinor: row.totalMinor,
+        paidMinor: row.payments.reduce((sum, payment) => sum + payment.appliedMinor, 0n),
+      }));
+    },
+    async recentOrders(companyId, clientId, limit) {
+      const [items, total] = await prisma.$transaction([
+        prisma.order.findMany({
+          where: { companyId, clientId },
+          orderBy: { createdAt: "desc" },
+          take: limit,
+          select: {
+            id: true,
+            number: true,
+            type: true,
+            status: true,
+            originCity: true,
+            destinationCity: true,
+            priceMinor: true,
+            currency: true,
+            plannedPickupAt: true,
+          },
+        }),
+        prisma.order.count({ where: { companyId, clientId } }),
+      ]);
+      return { items, total };
+    },
+  };
+
+  const vehicleKinds: Repos["vehicleKinds"] = {
+    list: (companyId, status) =>
+      prisma.vehicleKind.findMany({
+        where: { companyId, ...activeWhere(status) },
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      }),
+    findById: (companyId, id) => prisma.vehicleKind.findFirst({ where: { id, companyId } }),
+    async create(companyId, input) {
+      try {
+        return await prisma.vehicleKind.create({ data: { companyId, ...input } });
+      } catch (error) {
+        return conflict(error, { code: "CODE_IN_USE" });
+      }
+    },
+    async update(companyId, id, patch) {
+      const result = await prisma.vehicleKind.updateMany({ where: { id, companyId }, data: patch });
+      if (result.count === 0) return null;
+      return prisma.vehicleKind.findFirst({ where: { id, companyId } });
+    },
+    delete: (companyId, id) => deleteScoped(() => prisma.vehicleKind.deleteMany({ where: { id, companyId } })),
+  };
+
+  const vehicles: Repos["vehicles"] = {
+    async list(companyId, query) {
+      const where: Prisma.VehicleWhereInput = { companyId, ...activeWhere(query.status) };
+      if (query.kindId !== null) where.kindId = query.kindId;
+      if (query.q !== null) {
+        const plate = normalizePlate(query.q);
+        where.OR = [
+          ...(plate === "" ? [] : [{ plate: { contains: plate } }]),
+          { make: { contains: query.q, mode: "insensitive" } },
+          { model: { contains: query.q, mode: "insensitive" } },
+          { gpsDeviceId: { contains: query.q, mode: "insensitive" } },
+          { vin: { contains: query.q, mode: "insensitive" } },
+        ];
+      }
+      const [rows, total] = await prisma.$transaction([
+        prisma.vehicle.findMany({
+          where,
+          include: vehicleInclude,
+          orderBy: { plate: "asc" },
+          skip: query.offset,
+          take: query.limit,
+        }),
+        prisma.vehicle.count({ where }),
+      ]);
+      return { items: rows.map(toVehicle), total };
+    },
+    async findById(companyId, id) {
+      const row = await prisma.vehicle.findFirst({ where: { id, companyId }, include: vehicleInclude });
+      return row === null ? null : toVehicle(row);
+    },
+    async createWithinLimit(companyId, input, maxActive) {
+      try {
+        return await prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR UPDATE`;
+          if (maxActive !== null && input.isActive) {
+            const used = await tx.vehicle.count({ where: { companyId, isActive: true } });
+            if (used >= maxActive) return { ok: false as const, used };
+          }
+          const row = await tx.vehicle.create({ data: { companyId, ...input }, include: vehicleInclude });
+          return { ok: true as const, vehicle: toVehicle(row) };
+        });
+      } catch (error) {
+        return conflict(error, VEHICLE_CONFLICTS);
+      }
+    },
+    async update(companyId, id, patch) {
+      try {
+        const result = await prisma.vehicle.updateMany({ where: { id, companyId }, data: patch });
+        if (result.count === 0) return null;
+      } catch (error) {
+        return conflict(error, VEHICLE_CONFLICTS);
+      }
+      const row = await prisma.vehicle.findFirst({ where: { id, companyId }, include: vehicleInclude });
+      return row === null ? null : toVehicle(row);
+    },
+    delete: (companyId, id) => deleteScoped(() => prisma.vehicle.deleteMany({ where: { id, companyId } })),
+  };
+
+  const drivers: Repos["drivers"] = {
+    async list(companyId, query) {
+      const where: Prisma.DriverWhereInput = { companyId, ...activeWhere(query.status) };
+      if (query.q !== null) {
+        where.OR = [
+          { fullName: { contains: query.q, mode: "insensitive" } },
+          { phone: { contains: query.q } },
+          { licenseNumber: { contains: query.q, mode: "insensitive" } },
+        ];
+      }
+      const [items, total] = await prisma.$transaction([
+
+===== src\server\domain\fields.ts =====
+import { z } from "zod";
+import { normalizePhone } from "@/lib/phone";
+
+/** +998 numbers in any format, or another country's E.164 number. */
+export function normalizeContactPhone(input: string): string | null {
+  const local = normalizePhone(input);
+  if (local !== null) return local;
+  const compact = input.replace(/[\s().-]/g, "");
+  return /^\+[1-9][0-9]{7,14}$/.test(compact) ? compact : null;
+}
+
+export function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export const isoDay = (date: Date | null): string | null => (date === null ? null : date.toISOString().slice(0, 10));
+
+export function hasKeys(value: object): boolean {
+  return Object.values(value).some((entry) => entry !== undefined);
+}
+
+export const idField = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+
+/** Empty text means "no value" (null). */
+export const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .transform((value) => (value === "" ? null : value))
+    .nullable();
+
+export const requiredPhone = z
+  .string()
+  .trim()
+  .max(32)
+  .refine((value) => normalizeContactPhone(value) !== null, { message: "INVALID_PHONE" })
+  .transform((value) => normalizeContactPhone(value) ?? "");
+
+export const optionalPhone = z
+  .string()
+  .trim()
+  .max(32)
+  .refine((value) => value === "" || normalizeContactPhone(value) !== null, { message: "INVALID_PHONE" })
+  .transform((value) => (value === "" ? null : normalizeContactPhone(value)))
+  .nullable();
+
+export const optionalEmail = z
+  .string()
+  .trim()
+  .max(254)
+  .refine((value) => value === "" || z.email().safeParse(value).success, { message: "INVALID_EMAIL" })
+  .transform((value) => (value === "" ? null : value.toLowerCase()))
+  .nullable();
+
+/** "YYYY-MM-DD" -> Date at 00:00 UTC. */
+export const optionalDate = z
+  .string()
+  .trim()
+  .refine((value) => value === "" || isIsoDate(value), { message: "INVALID_DATE" })
+  .transform((value) => (value === "" ? null : new Date(`${value}T00:00:00.000Z`)))
+  .nullable();
+
+===== src\server\domain\http.ts =====
+import { z } from "zod";
+import { ApiError } from "@/server/http";
+import type { DeleteResult, ListQuery } from "./ports";
+
+export const notFound = (): ApiError => new ApiError(404, "NOT_FOUND");
+
+/** A malformed id can never match a record, so it is simply "not found". */
+export function parseId(value: string): string {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw notFound();
+  return value;
+}
+
+export function assertDeleted(result: DeleteResult): void {
+  if (result === "not_found") throw notFound();
+  if (result === "in_use") throw new ApiError(409, "IN_USE");
+}
+
+const listSchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  status: z.enum(["active", "archived", "all"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).max(100_000).optional(),
+});
+
+export function parseListQuery(request: Request): ListQuery {
+  const params = new URL(request.url).searchParams;
+  const parsed = listSchema.parse({
+    q: params.get("q") ?? undefined,
+    status: params.get("status") ?? undefined,
+    limit: params.get("limit") ?? undefined,
+    offset: params.get("offset") ?? undefined,
+  });
+  return {
+    q: parsed.q === undefined || parsed.q === "" ? null : parsed.q,
+    status: parsed.status ?? "active",
+    limit: parsed.limit ?? 50,
+    offset: parsed.offset ?? 0,
+  };
+}
+
+export function parseOptionalId(request: Request, name: string): string | null {
+  const value = new URL(request.url).searchParams.get(name);
+  if (value === null || value === "") return null;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw new ApiError(400, "VALIDATION_FAILED");
+  return value;
+}
+
+===== src\lib\money.ts =====
+import type { AppLocale } from "./i18n/locales";
+
+/*
+ * Money rules
+ * - Amounts are bigint minor units (UZS tiyin, USD cents, EUR cents, RUB kopecks).
+ * - RATE_SCALE = 1_000_000. A stored exchange rate (ExchangeRate.rateScaled) means:
+ *     base-currency units per 1 unit of the foreign currency, multiplied by 1_000_000.
+ *   Example: 1 USD = 12,650.50 UZS is stored as 12_650_500_000.
+ * - Every conversion multiplies first and divides once, so rounding happens exactly once.
+ * - Rounding rule: round half away from zero (2.5 -> 3, -2.5 -> -3).
+ * - JSON carries amounts as decimal strings (see minorToJson); never as numbers.
+ */
+
+export const CURRENCIES = ["UZS", "USD", "EUR", "RUB"] as const;
+export type CurrencyCode = (typeof CURRENCIES)[number];
+
+export const CURRENCY_MINOR_DIGITS: Readonly<Record<CurrencyCode, number>> = {
+  UZS: 2,
+  USD: 2,
+  EUR: 2,
+  RUB: 2,
+};
+
+export const RATE_SCALE = 1_000_000n;
+export const RATE_SCALE_DIGITS = 6;
+
+export type MoneyErrorCode =
+  | "INVALID_AMOUNT"
+  | "INVALID_RATE"
+  | "MISSING_RATE"
+  | "DIVISION_BY_ZERO";
+
+export class MoneyError extends Error {
+  readonly code: MoneyErrorCode;
+
+  constructor(code: MoneyErrorCode, message: string) {
+    super(message);
+    this.name = "MoneyError";
+    this.code = code;
+  }
+}
+
+export function isCurrencyCode(value: string): value is CurrencyCode {
+  return (CURRENCIES as readonly string[]).includes(value);
+}
+
+function pow10(exponent: number): bigint {
+  return 10n ** BigInt(exponent);
+}
+
+function countOf(text: string, char: string): number {
+  return text.split(char).length - 1;
+}
+
+function invalidAmount(input: string): MoneyError {
+  return new MoneyError("INVALID_AMOUNT", `Cannot read "${input}" as an amount`);
+}
+
+function assertPositiveRate(rateScaled: bigint): void {
+  if (rateScaled <= 0n) {
+    throw new MoneyError("INVALID_RATE", "Exchange rate must be greater than zero");
+  }
+}
+
+// ───────────── Rounding ─────────────
+
+export function divRoundHalfAwayFromZero(numerator: bigint, denominator: bigint): bigint {
+  if (denominator <= 0n) {
+    throw new MoneyError("DIVISION_BY_ZERO", "Denominator must be greater than zero");
+  }
+  const quotient = numerator / denominator;
+  const remainder = numerator % denominator;
+  const twiceRemainder = (remainder < 0n ? -remainder : remainder) * 2n;
+  if (twiceRemainder >= denominator) {
+    return numerator < 0n ? quotient - 1n : quotient + 1n;
+  }
+  return quotient;
+}
+
+// ───────────── Formatting ─────────────
+
+const SEPARATORS: Readonly<Record<AppLocale, { group: string; decimal: string }>> = {
+  en: { group: ",", decimal: "." },
+  ru: { group: "\u00A0", decimal: "," },
+  uz: { group: "\u00A0", decimal: "," },
+};
+
+const CURRENCY_LABELS: Readonly<Record<CurrencyCode, Readonly<Record<AppLocale, string>>>> = {
+  UZS: { uz: "so'm", ru: "сум", en: "UZS" },
+  USD: { uz: "$", ru: "$", en: "$" },
+  EUR: { uz: "€", ru: "€", en: "€" },
+  RUB: { uz: "₽", ru: "₽", en: "₽" },
+};
+
+function groupDigits(digits: string, separator: string): string {
+  const firstGroupLength = digits.length % 3 === 0 ? 3 : digits.length % 3;
+  let result = digits.slice(0, firstGroupLength);
+  for (let index = firstGroupLength; index < digits.length; index += 3) {
+    result += separator + digits.slice(index, index + 3);
+  }
+  return result;
+}
+
+export interface FormatOptions {
+  /** "auto" hides a zero fraction (1 500), "always" shows it (1 500,00). Default "auto". */
+  fraction?: "auto" | "always";
+}
+
+export function formatMinor(
+  amountMinor: bigint,
+  currency: CurrencyCode,
+  locale: AppLocale,
+  options: FormatOptions = {},
+): string {
+  const digits = CURRENCY_MINOR_DIGITS[currency];
+  const separators = SEPARATORS[locale];
+  const negative = amountMinor < 0n;
+  const absolute = negative ? -amountMinor : amountMinor;
+  const unit = pow10(digits);
+  const whole = absolute / unit;
+  const fraction = absolute % unit;
+
+  let text = groupDigits(whole.toString(), separators.group);
+  if (digits > 0 && (options.fraction === "always" || fraction !== 0n)) {
+    text += separators.decimal + fraction.toString().padStart(digits, "0");
+  }
+  return negative ? `-${text}` : text;
+}
+
+export function formatMoney(
+  amountMinor: bigint,
+  currency: CurrencyCode,
+  locale: AppLocale,
+  options: FormatOptions = {},
+): string {
+  return `${formatMinor(amountMinor, currency, locale, options)}\u00A0${CURRENCY_LABELS[currency][locale]}`;
+}
+
+// ───────────── Parsing ─────────────
+
+/*
+ * parseMinor accepts what people type, without locale guessing:
+ * - spaces (including non-breaking) are ignored
+ * - "." and "," may each be a decimal or a grouping separator:
+ *   - both present: the last one is the decimal separator, the other groups thousands
+ *   - one kind, repeated: grouping ("1.234.567")
+ *   - one kind, once: decimal when 1..digits digits follow ("12,5"), otherwise it must be
+ *     a valid thousands group ("1,234"); "0,125" and "1,2345" are rejected
+ * - at most `digits` fraction digits; no rounding of user input
+ */
+function findDecimalIndex(body: string, digits: number): number {
+  const lastDot = body.lastIndexOf(".");
+  const lastComma = body.lastIndexOf(",");
+  if (lastDot === -1 && lastComma === -1) return -1;
+
+  if (lastDot !== -1 && lastComma !== -1) {
+    const decimalChar = lastDot > lastComma ? "." : ",";
+    return countOf(body, decimalChar) === 1 ? Math.max(lastDot, lastComma) : -2;
+  }
+
+  const separator = lastDot !== -1 ? "." : ",";
+  const index = lastDot !== -1 ? lastDot : lastComma;
+  if (countOf(body, separator) > 1) return -1;
+  const digitsAfter = body.length - index - 1;
+  return digitsAfter >= 1 && digitsAfter <= digits ? index : -1;
+}
+
+export function parseMinor(input: string, currency: CurrencyCode): bigint {
+  const digits = CURRENCY_MINOR_DIGITS[currency];
+  let body = input.replace(/\s/g, "");
+  let negative = false;
+
+  if (body.startsWith("-")) {
+    negative = true;
+    body = body.slice(1);
+  } else if (body.startsWith("+")) {
+    body = body.slice(1);
+  }
+
+  if (body === "" || !/^[0-9.,]+$/.test(body)) throw invalidAmount(input);
+  if (/^[.,]|[.,]$|[.,]{2}/.test(body)) throw invalidAmount(input);
+
+  const decimalIndex = findDecimalIndex(body, digits);
+  if (decimalIndex === -2) throw invalidAmount(input);
+
+  const wholeRaw = decimalIndex === -1 ? body : body.slice(0, decimalIndex);
+  const fractionRaw = decimalIndex === -1 ? "" : body.slice(decimalIndex + 1);
+
+  const wholeSeparators = wholeRaw.replace(/[0-9]/g, "");
+  if (wholeSeparators.length > 0) {
+    const sameSeparator = new Set(wholeSeparators).size === 1;
+    if (!sameSeparator || !/^[1-9][0-9]{0,2}(?:[.,][0-9]{3})+$/.test(wholeRaw)) {
+      throw invalidAmount(input);
+    }
+  }
+  if (fractionRaw.length > digits) throw invalidAmount(input);
+
+  const wholeDigits = wholeRaw.replace(/[.,]/g, "");
+  const fractionDigits = fractionRaw.padEnd(digits, "0");
+  const minor = BigInt(wholeDigits) * pow10(digits) + BigInt(fractionDigits === "" ? "0" : fractionDigits);
+  return negative ? -minor : minor;
+}
+
+export function tryParseMinor(input: string, currency: CurrencyCode): bigint | null {
+  try {
+    return parseMinor(input, currency);
+  } catch (error) {
+    if (error instanceof MoneyError) return null;
+    throw error;
+  }
+}
+
+// ───────────── Rates ─────────────
+
+/** "12650.5" or "12650,5" -> 12_650_500_000n. At most 6 decimals, must be greater than zero. */
+export function parseRate(input: string): bigint {
+  const compact = input.replace(/\s/g, "");
+  if (!/^[0-9]+(?:[.,][0-9]{1,6})?$/.test(compact)) {
+    throw new MoneyError("INVALID_RATE", `Cannot read "${input}" as an exchange rate`);
+  }
+  const [whole = "0", fraction = ""] = compact.split(/[.,]/);
+  const rateScaled = BigInt(whole) * RATE_SCALE + BigInt(fraction.padEnd(RATE_SCALE_DIGITS, "0"));
+  assertPositiveRate(rateScaled);
+  return rateScaled;
+}
+
+/** 12_650_500_000n -> "12650.50" (technical form, "." decimal, at least 2 decimals). */
+export function formatRate(rateScaled: bigint): string {
+  assertPositiveRate(rateScaled);
+  const whole = rateScaled / RATE_SCALE;
+  const fraction = (rateScaled % RATE_SCALE).toString().padStart(RATE_SCALE_DIGITS, "0");
+  const trimmed = fraction.replace(/0+$/, "");
+  return `${whole.toString()}.${trimmed.length < 2 ? trimmed.padEnd(2, "0") : trimmed}`;
+}
+
+// ───────────── Conversion ─────────────
+
+/**
+ * Converts with one stored rate: `rateScaled` is units of `to` per 1 unit of `from`, times RATE_SCALE.
+ * Digit-aware, so currencies with different minor digits would still convert correctly.
+ */
+export function convertWithRate(
+  amountMinor: bigint,
+  rateScaled: bigint,
+  from: CurrencyCode,
+  to: CurrencyCode,
+): bigint {
+  assertPositiveRate(rateScaled);
+  const numerator = amountMinor * rateScaled * pow10(CURRENCY_MINOR_DIGITS[to]);
+  const denominator = RATE_SCALE * pow10(CURRENCY_MINOR_DIGITS[from]);
+
+===== src\server\orders\handlers.ts =====
+import { minorToJson } from "@/lib/money";
+import { requirePermission, type AuthContext } from "@/server/auth/guards";
+import { parseId } from "@/server/domain/http";
+import { assertSameOrigin, handle, jsonResponse, readJson, ApiError } from "@/server/http";
+import { assignOrder } from "./assign";
+import { suggestAssignment } from "./auto-assign";
+import { listFree } from "./availability";
+import type { OrderEventRecord, OrderRecord, OrdersActor, OrdersDeps } from "./ports";
+import { assignSchema, createOrderSchema, parseOrderListParams, statusSchema, updateOrderSchema } from "./schema";
+import { cancelOrder, changeStatus, createOrder, getOrder, listOrders, updateOrder } from "./service";
+import { overdueKind } from "./status";
+import { parseInstant } from "@/server/assignment/handlers";
+import { requireWritable } from "@/server/plans/writable";
+
+const iso = (date: Date | null): string | null => (date === null ? null : date.toISOString());
+
+export function orderJson(order: OrderRecord, now: Date) {
+  return {
+    id: order.id,
+    number: order.number,
+    type: order.type,
+    status: order.status,
+    overdue: overdueKind(order, now),
+    clientId: order.clientId,
+    clientName: order.clientName,
+    vehicleId: order.vehicleId,
+    vehiclePlate: order.vehiclePlate,
+    driverId: order.driverId,
+    driverName: order.driverName,
+    cargoCategoryId: order.cargoCategoryId,
+    categoryCode: order.categoryCode,
+    categoryName: order.categoryName,
+    categoryNameRu: order.categoryNameRu,
+    categoryNameEn: order.categoryNameEn,
+    cargoDescription: order.cargoDescription,
+    weightKg: order.weightKg,
+    volumeM3: order.volumeM3,
+    priceMinor: minorToJson(order.priceMinor),
+    currency: order.currency,
+    originCountry: order.originCountry,
+    originCity: order.originCity,
+    originAddress: order.originAddress,
+    destinationCountry: order.destinationCountry,
+    destinationCity: order.destinationCity,
+    destinationAddress: order.destinationAddress,
+    plannedPickupAt: iso(order.plannedPickupAt),
+    plannedDeliveryAt: iso(order.plannedDeliveryAt),
+    actualPickupAt: iso(order.actualPickupAt),
+    actualDeliveryAt: iso(order.actualDeliveryAt),
+    borderCrossing: order.borderCrossing,
+    customsNotes: order.customsNotes,
+    cmrNumber: order.cmrNumber,
+    notes: order.notes,
+    cancelledAt: iso(order.cancelledAt),
+    cancelReason: order.cancelReason,
+    createdAt: iso(order.createdAt),
+  };
+}
+
+const eventJson = (event: OrderEventRecord) => ({
+  id: event.id,
+  type: event.type,
+  fromStatus: event.fromStatus,
+  toStatus: event.toStatus,
+  note: event.note,
+  actorName: event.actorName,
+  createdAt: event.createdAt.toISOString(),
+});
+
+export async function resolveActor(deps: OrdersDeps, ctx: AuthContext): Promise<OrdersActor> {
+  const driver = ctx.role === "DRIVER" ? await deps.drivers.findByUserId(ctx.companyId, ctx.userId) : null;
+  return { companyId: ctx.companyId, userId: ctx.userId, role: ctx.role, driverId: driver === null ? null : driver.id };
+}
+
+/** ORDERS VIEW. Drivers pass here and are then scoped to their own orders. */
+export async function requireOrdersViewer(request: Request, deps: OrdersDeps): Promise<OrdersActor> {
+  return resolveActor(deps, await requirePermission("ORDERS", "VIEW")(request, deps));
+}
+
+/** ORDERS EDIT, and never a driver, whatever the matrix says. */
+export async function requireOrdersEditor(request: Request, deps: OrdersDeps): Promise<OrdersActor> {
+  const ctx = await requirePermission("ORDERS", "EDIT")(request, deps);
+  await requireWritable(request, deps, ctx);
+  if (ctx.role === "DRIVER") throw new ApiError(403, "FORBIDDEN");
+  return resolveActor(deps, ctx);
+}
+
+/** Status changes: ORDERS EDIT for staff; drivers need only ORDERS VIEW and are limited to their own orders and targets. */
+async function requireStatusMover(request: Request, deps: OrdersDeps): Promise<OrdersActor> {
+  const ctx = await requirePermission("ORDERS", "VIEW")(request, deps);
+  if (ctx.role !== "DRIVER" && !(await deps.engine.can(ctx.companyId, ctx.role, "ORDERS", "EDIT"))) {
+    throw new ApiError(403, "FORBIDDEN");
+  }
+  return resolveActor(deps, ctx);
+}
+
+export function handleListOrders(request: Request, deps: OrdersDeps): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersViewer(request, deps);
+    const now = deps.now();
+    const page = await listOrders(deps, actor, parseOrderListParams(new URL(request.url).searchParams, now));
+    return jsonResponse({ items: page.items.map((view) => orderJson(view.order, now)), total: page.total });
+  });
+}
+
+export function handleCreateOrder(request: Request, deps: OrdersDeps): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireOrdersEditor(request, deps);
+    const fields = await readJson(request, createOrderSchema);
+    return jsonResponse({ order: orderJson(await createOrder(deps, actor, fields), deps.now()) }, 201);
+  });
+}
+
+export function handleGetOrder(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersViewer(request, deps);
+    const { view, events, next } = await getOrder(deps, actor, parseId(id));
+    return jsonResponse({ order: orderJson(view.order, deps.now()), events: events.map(eventJson), nextStatuses: next });
+  });
+}
+
+export function handleUpdateOrder(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireOrdersEditor(request, deps);
+    const recordId = parseId(id);
+    const body = await readJson(request, updateOrderSchema);
+    return jsonResponse({ order: orderJson(await updateOrder(deps, actor, recordId, body), deps.now()) });
+  });
+}
+
+export function handleChangeStatus(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireStatusMover(request, deps);
+    const recordId = parseId(id);
+    const body = await readJson(request, statusSchema);
+    const order =
+      body.status === "CANCELLED"
+        ? await cancelOrder(deps, actor, recordId, body.reason ?? null)
+        : await changeStatus(deps, actor, recordId, body.status, { note: body.note ?? null });
+    return jsonResponse({ order: orderJson(order, deps.now()) });
+  });
+}
+
+export function handleAssignOrder(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const actor = await requireOrdersEditor(request, deps);
+    const recordId = parseId(id);
+    const body = await readJson(request, assignSchema);
+    return jsonResponse({ order: orderJson(await assignOrder(deps, actor, recordId, body), deps.now()) });
+  });
+}
+
+export function handleSuggestAssignment(request: Request, deps: OrdersDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersEditor(request, deps);
+    return jsonResponse({ suggestion: await suggestAssignment(deps, actor.companyId, parseId(id)) });
+  });
+}
+
+/** Free vehicles and drivers for ?from=&to= (instants), or right now without a window. */
+export function handleAvailability(request: Request, deps: OrdersDeps): Promise<Response> {
+  return handle(async () => {
+    const actor = await requireOrdersEditor(request, deps);
+    const params = new URL(request.url).searchParams;
+    const from = params.get("from");
+    const to = params.get("to");
+    let window = null;
+    if (from !== null || to !== null) {
+      const start = from === null ? null : parseInstant(from);
+      const end = to === null ? null : parseInstant(to);
+      if (start === null || end === null || end.getTime() < start.getTime()) throw new ApiError(400, "INVALID_WINDOW");
+      window = { start, end };
+    }
+    const free = await listFree(deps, actor.companyId, window);
+    return jsonResponse({
+      window: { start: free.window.start.toISOString(), end: free.window.end.toISOString() },
+      vehicles: free.vehicles.map((vehicle) => ({ id: vehicle.id, plate: vehicle.plate, kindId: vehicle.kindId, capacityKg: vehicle.capacityKg })),
+      drivers: free.drivers.map((driver) => ({ id: driver.id, fullName: driver.fullName })),
+    });
+  });
+}
+
+===== src\server\orders\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { getComplianceDeps } from "@/server/compliance/deps";
+import type { OrdersDeps } from "./ports";
+import { createOrdersRepos } from "./prisma-repos";
+
+let cached: OrdersDeps | undefined;
+
+/** Reuses everything of the compliance composition root (sessions, permissions, cargo, documents) and adds orders and imports. */
+export function getOrdersDeps(): OrdersDeps {
+  if (cached !== undefined) return cached;
+  const base = getComplianceDeps();
+  cached = {
+    sessions: base.sessions,
+    users: base.users,
+    engine: base.engine,
+    now: base.now,
+    get appUrl() {
+      return base.appUrl;
+    },
+    clients: base.clients,
+    vehicleKinds: base.vehicleKinds,
+    vehicles: base.vehicles,
+    drivers: base.drivers,
+    documents: base.documents,
+    plans: base.plans,
+    entitlements: base.entitlements,
+    audit: base.audit,
+    cargo: base.cargo,
+    documentControl: base.documentControl,
+    ...createOrdersRepos(prisma),
+  };
+  return cached;
+}
+
+===== src\server\routing\provider.ts =====
+import { createStubRoutingProvider } from "./stub";
+
+export interface GeoPoint {
+  lat: number;
+  lng: number;
+}
+
+export interface RouteLeg {
+  /** Whole metres. */
+  distanceMeters: number;
+}
+
+export interface RouteResult {
+  /** One leg per consecutive pair of points. */
+  legs: RouteLeg[];
+  totalMeters: number;
+}
+
+export interface RoutingProvider {
+  readonly name: "stub" | "live";
+  distanceMeters(from: GeoPoint, to: GeoPoint): Promise<number>;
+  route(points: readonly GeoPoint[]): Promise<RouteResult>;
+}
+
+export function isValidPoint(point: GeoPoint): boolean {
+  return (
+    Number.isFinite(point.lat) &&
+    Number.isFinite(point.lng) &&
+    Math.abs(point.lat) <= 90 &&
+    Math.abs(point.lng) <= 180
+  );
+}
+
+/** `mode` is the ROUTING_PROVIDER env value. */
+export function createRoutingProvider(mode: "stub" | "live"): RoutingProvider {
+  if (mode === "live") {
+    throw new Error("ROUTING_PROVIDER=live is not available: no provider documentation has been supplied");
+  }
+  return createStubRoutingProvider();
+}
+
+===== src\server\routing\stub.ts =====
+import type { GeoPoint, RoutingProvider } from "./provider";
+
+const EARTH_RADIUS_METERS = 6_371_000;
+/** Roads are longer than the straight line; a fixed factor keeps the stub predictable. */
+const ROAD_FACTOR = 1.3;
+
+const toRadians = (degrees: number): number => (degrees * Math.PI) / 180;
+
+/** Great-circle (haversine) distance times ROAD_FACTOR, in whole metres. */
+function estimateMeters(from: GeoPoint, to: GeoPoint): number {
+  const latDelta = toRadians(to.lat - from.lat);
+  const lngDelta = toRadians(to.lng - from.lng);
+  const a =
+    Math.sin(latDelta / 2) ** 2 +
+    Math.cos(toRadians(from.lat)) * Math.cos(toRadians(to.lat)) * Math.sin(lngDelta / 2) ** 2;
+  const straight = 2 * EARTH_RADIUS_METERS * Math.asin(Math.min(1, Math.sqrt(a)));
+  return Math.round(straight * ROAD_FACTOR);
+}
+
+/** Pure calculation: it never makes an outbound request. */
+export function createStubRoutingProvider(): RoutingProvider {
+  return {
+    name: "stub",
+    async distanceMeters(from, to) {
+      return estimateMeters(from, to);
+    },
+    async route(points) {
+      const legs = points.slice(1).map((to, index) => ({
+        distanceMeters: estimateMeters(points[index] as GeoPoint, to),
+      }));
+      return { legs, totalMeters: legs.reduce((sum, leg) => sum + leg.distanceMeters, 0) };
+    },
+  };
+}
+
+===== src\server\finance\ports.ts =====
+import type { InvoicePdfPartyRepo } from "@/server/invoices/pdf-parties";
+import type { PaymentsDeps } from "@/server/payments/ports";
+
+/** Everything the invoice and payment routes need: orders, invoices, payments and the PDF parties. */
+export interface FinanceDeps extends PaymentsDeps {
+  readonly pdfParties: InvoicePdfPartyRepo;
+}
+
+===== src\server\finance\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { createInvoicePdfPartyRepo } from "@/server/invoices/pdf-parties";
+import { createInvoiceRepo } from "@/server/invoices/prisma-repos";
+import { getOrdersDeps } from "@/server/orders/deps";
+import { createPaymentRepo } from "@/server/payments/prisma-repos";
+import type { FinanceDeps } from "./ports";
+
+let cached: FinanceDeps | undefined;
+
+/** Reuses the orders composition root and adds the invoice, payment and PDF-party repos. */
+export function getFinanceDeps(): FinanceDeps {
+  if (cached !== undefined) return cached;
+  const base = getOrdersDeps();
+  cached = {
+    ...base,
+    get appUrl() {
+      return base.appUrl;
+    },
+    invoices: createInvoiceRepo(prisma),
+    payments: createPaymentRepo(prisma),
+    pdfParties: createInvoicePdfPartyRepo(prisma),
+  };
+  return cached;
+}
+
+===== src\lib\auth-paths.ts =====
+export const SESSION_COOKIE = "tms_session";
+export const SIGNUP_COOKIE = "tms_signup";
+export const DEFAULT_AFTER_LOGIN_PATH = "/dashboard";
+
+export const PROTECTED_PREFIXES: readonly string[] = [
+  "/dashboard",
+  "/orders",
+  "/cargo-board",
+  "/schedule",
+  "/clients",
+  "/vehicles",
+  "/drivers",
+  "/documents",
+  "/invoices",
+  "/payments",
+  "/expenses",
+  "/payroll",
+  "/fuel",
+  "/maintenance",
+  "/inventory",
+  "/reports",
+  "/calculator",
+  "/routing",
+  "/tracking",
+  "/map",
+  "/driver",
+  "/notifications",
+  "/onboarding",
+  "/settings",
+  "/settings/billing",
+  "/superadmin",
+];
+
+export function isProtectedPath(pathname: string): boolean {
+  return PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
+/** Only same-site relative paths are accepted as a post-login target (blocks open redirects). */
+export function safeNextPath(value: string | null | undefined): string {
+  if (value === null || value === undefined) return DEFAULT_AFTER_LOGIN_PATH;
+  if (value.length > 300 || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+    return DEFAULT_AFTER_LOGIN_PATH;
+  }
+  if (value === "/api" || value.startsWith("/api/")) return DEFAULT_AFTER_LOGIN_PATH;
+  if ([...value].some((char) => char.charCodeAt(0) < 32)) return DEFAULT_AFTER_LOGIN_PATH;
+  return value;
+}
+
+===== src\lib\app-ui.ts =====
+import type { OrderStatus } from "@prisma/client";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+import type { AppMessageKey } from "@/lib/i18n/app-messages";
+import type { AppLocale } from "@/lib/i18n/locales";
+import { formatMoney, type CurrencyCode } from "@/lib/money";
+
+export type Messages = Readonly<Record<AppMessageKey, string>>;
+export type ErrorMessages = Readonly<Record<string, string>>;
+export type Tone = "danger" | "warning" | "ok" | "muted";
+
+const TONE_CLASSES: Readonly<Record<Tone, string>> = {
+  danger: "border-red-600/40 bg-red-600/10 text-red-700 dark:text-red-300",
+  warning: "border-amber-600/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+  ok: "border-emerald-600/40 bg-emerald-600/10 text-emerald-800 dark:text-emerald-300",
+  muted: "border-line bg-bg text-muted",
+};
+
+export const toneClass = (tone: Tone): string => TONE_CLASSES[tone];
+
+export const ORDER_STATUS_KEYS: Readonly<Record<OrderStatus, AppMessageKey>> = {
+  NEW: "orderStatus.NEW",
+  ASSIGNED: "orderStatus.ASSIGNED",
+  LOADING: "orderStatus.LOADING",
+  IN_TRANSIT: "orderStatus.IN_TRANSIT",
+  DELIVERED: "orderStatus.DELIVERED",
+  INVOICED: "orderStatus.INVOICED",
+  PAID: "orderStatus.PAID",
+  CANCELLED: "orderStatus.CANCELLED",
+};
+
+export function orderTone(status: OrderStatus): Tone {
+  if (status === "PAID" || status === "DELIVERED") return "ok";
+  if (status === "IN_TRANSIT" || status === "LOADING") return "warning";
+  return "muted";
+}
+
+// ───────────── Plan usage ─────────────
+
+export function usagePercent(used: number, max: number): number {
+  if (max <= 0) return 100;
+  return Math.min(100, Math.max(0, Math.round((used / max) * 100)));
+}
+
+// ───────────── Names, links, errors ─────────────
+
+export function localizedName(
+  item: { name: string; nameRu: string | null; nameEn: string | null },
+  locale: AppLocale,
+): string {
+  if (locale === "ru" && item.nameRu !== null) return item.nameRu;
+  if (locale === "en" && item.nameEn !== null) return item.nameEn;
+  return item.name;
+}
+
+/** "/vehicles?q=01A&kindId=k1"; empty values and the default status are left out. */
+export function buildListHref(basePath: string, params: Readonly<Record<string, string | null | undefined>>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === null || value === undefined || value === "") continue;
+    if (key === "status" && value === "active") continue;
+    search.set(key, value);
+  }
+  const text = search.toString();
+  return text === "" ? basePath : `${basePath}?${text}`;
+}
+
+export interface ApiFailure {
+  code: string;
+  used?: number;
+  max?: number;
+  fields?: string[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function parseApiFailure(data: unknown): ApiFailure {
+  if (!isRecord(data) || !isRecord(data.error)) return { code: "GENERIC" };
+  const error = data.error;
+  const failure: ApiFailure = { code: typeof error.code === "string" ? error.code : "GENERIC" };
+  if (typeof error.used === "number") failure.used = error.used;
+  if (typeof error.max === "number") failure.max = error.max;
+  if (Array.isArray(error.issues)) {
+    failure.fields = error.issues.flatMap((issue: unknown) =>
+      isRecord(issue) && typeof issue.path === "string" && issue.path !== "" ? [issue.path] : [],
+    );
+  }
+  return failure;
+}
+
+export function apiErrorText(errors: ErrorMessages, failure: ApiFailure): string {
+  const key = `apiError.${failure.code}`;
+  const template = Object.hasOwn(errors, key) ? errors[key] : errors["apiError.GENERIC"];
+  return fillTemplate(template ?? "", {
+    used: failure.used ?? 0,
+    max: failure.max ?? 0,
+    fields: failure.fields === undefined ? "" : failure.fields.join(", "),
+  }).trim();
+}
+
+/** Only the error texts are sent to client components, which keeps the page payload small. */
+export function pickErrorMessages(messages: Messages): Record<string, string> {
+  const picked: Record<string, string> = {};
+  for (const [key, value] of Object.entries(messages)) {
+    if (key.startsWith("apiError.")) picked[key] = value;
+  }
+  return picked;
+}
+
+// ───────────── Badges ─────────────
+
+export interface ExpiryLike {
+  status: "none" | "ok" | "soon" | "expired";
+  daysLeft: number | null;
+  nextExpiresAt: Date | null;
+}
+
+export function expiryBadge(messages: Messages, expiry: ExpiryLike): { text: string; tone: Tone } | null {
+  const days = expiry.daysLeft ?? 0;
+  switch (expiry.status) {
+    case "none":
+      return null;
+    case "expired":
+      return { text: fillTemplate(messages["expiry.expired"], { days: Math.abs(days) }), tone: "danger" };
+    case "soon":
+      return days === 0
+        ? { text: messages["expiry.today"], tone: "warning" }
+        : { text: fillTemplate(messages["expiry.soon"], { days }), tone: "warning" };
+    case "ok":
+      return {
+        text: fillTemplate(messages["expiry.ok"], { date: expiry.nextExpiresAt?.toISOString().slice(0, 10) ?? "" }),
+        tone: "ok",
+      };
+  }
+}
+
+export interface DebtLineLike {
+  currency: CurrencyCode;
+  debtMinor: bigint;
+}
+
+/** One badge per currency; a negative balance is an advance (credit). Nothing owed gives a single "no debt" badge. */
+export function debtBadges(
+  messages: Messages,
+  locale: AppLocale,
+  lines: readonly DebtLineLike[],
+): Array<{ text: string; tone: Tone }> {
+  if (lines.length === 0) return [{ text: messages["debt.none"], tone: "ok" }];
+  return lines.map((line) =>
+    line.debtMinor > 0n
+      ? { text: fillTemplate(messages["debt.owes"], { amount: formatMoney(line.debtMinor, line.currency, locale) }), tone: "danger" as const }
+      : { text: fillTemplate(messages["debt.credit"], { amount: formatMoney(-line.debtMinor, line.currency, locale) }), tone: "ok" as const },
+  );
+}
+
+// ───────────── Forms ─────────────
+
+export type FieldKind = "text" | "tel" | "email" | "textarea" | "number" | "date" | "select";
+
+export interface FormField {
+  name: string;
+  label: string;
+  kind: FieldKind;
+  required?: boolean;
+  /** Number or select fields: an empty value is sent as null instead of being left out. */
+  nullable?: boolean;
+  step?: string;
+  maxLength?: number;
+  options?: ReadonlyArray<{ value: string; label: string }>;
+}
+
+export type FormValues = Record<string, string>;
+
+export function emptyValues(fields: readonly FormField[]): FormValues {
+  return Object.fromEntries(fields.map((field) => [field.name, ""]));
+}
+
+/**
+ * Text, date, phone and email values are sent as typed (the server turns "" into null).
+ * Numbers are sent as numbers; an unreadable number is sent as text so the server rejects it.
+ */
+export function fieldsToBody(fields: readonly FormField[], values: FormValues): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  for (const field of fields) {
+    const raw = (values[field.name] ?? "").trim();
+    if (field.kind === "number") {
+      if (raw === "") {
+        if (field.nullable === true) body[field.name] = null;
+        continue;
+      }
+      const parsed = Number(raw);
+      body[field.name] = Number.isFinite(parsed) ? parsed : raw;
+    } else if (field.kind === "select") {
+      if (raw === "") {
+        if (field.nullable === true) body[field.name] = null;
+        continue;
+      }
+      body[field.name] = raw;
+    } else {
+      body[field.name] = raw;
+    }
+  }
+  return body;
+}
+
+===== src\lib\app-fields.ts =====
+import { isoDay } from "@/server/domain/fields";
+import type { ClientRecord, DriverRecord, LinkedUser, VehicleRecord } from "@/server/domain/ports";
+import { localizedName, type FormField, type FormValues, type Messages } from "./app-ui";
+import type { AppLocale } from "./i18n/locales";
+
+const text = (value: string | null): string => value ?? "";
+const num = (value: number | null): string => (value === null ? "" : String(value));
+
+export function clientFields(m: Messages): FormField[] {
+  return [
+    { name: "name", label: m["clients.field.name"], kind: "text", required: true, maxLength: 160 },
+    { name: "legalName", label: m["clients.field.legalName"], kind: "text", maxLength: 200 },
+    { name: "tin", label: m["clients.field.tin"], kind: "text", maxLength: 20 },
+    { name: "contactPerson", label: m["clients.field.contactPerson"], kind: "text", maxLength: 120 },
+    { name: "phone", label: m["clients.field.phone"], kind: "tel", maxLength: 32 },
+    { name: "email", label: m["clients.field.email"], kind: "email", maxLength: 254 },
+    { name: "address", label: m["clients.field.address"], kind: "text", maxLength: 300 },
+    { name: "city", label: m["clients.field.city"], kind: "text", maxLength: 80 },
+    { name: "notes", label: m["clients.field.notes"], kind: "textarea", maxLength: 2000 },
+  ];
+}
+
+export function clientInitial(client: ClientRecord): FormValues {
+  return {
+    name: client.name,
+    legalName: text(client.legalName),
+    tin: text(client.tin),
+    contactPerson: text(client.contactPerson),
+    phone: text(client.phone),
+    email: text(client.email),
+    address: text(client.address),
+    city: text(client.city),
+    notes: text(client.notes),
+  };
+}
+
+export function vehicleFields(
+  m: Messages,
+  locale: AppLocale,
+  kinds: ReadonlyArray<{ id: string; name: string; nameRu: string | null; nameEn: string | null }>,
+): FormField[] {
+  return [
+    {
+      name: "kindId",
+      label: m["vehicles.field.kind"],
+      kind: "select",
+      required: true,
+      options: kinds.map((kind) => ({ value: kind.id, label: localizedName(kind, locale) })),
+    },
+    { name: "plate", label: m["vehicles.field.plate"], kind: "text", required: true, maxLength: 32 },
+    { name: "make", label: m["vehicles.field.make"], kind: "text", maxLength: 60 },
+    { name: "model", label: m["vehicles.field.model"], kind: "text", maxLength: 60 },
+    { name: "year", label: m["vehicles.field.year"], kind: "number", nullable: true },
+    { name: "vin", label: m["vehicles.field.vin"], kind: "text", maxLength: 17 },
+    { name: "capacityKg", label: m["vehicles.field.capacityKg"], kind: "number", required: true },
+    { name: "capacityVolumeM3", label: m["vehicles.field.capacityVolume"], kind: "number", nullable: true, step: "0.01" },
+    { name: "odometerKm", label: m["vehicles.field.odometer"], kind: "number" },
+    { name: "gpsDeviceId", label: m["vehicles.field.gpsDeviceId"], kind: "text", maxLength: 64 },
+    { name: "notes", label: m["vehicles.field.notes"], kind: "textarea", maxLength: 2000 },
+  ];
+}
+
+export function vehicleInitial(vehicle: VehicleRecord): FormValues {
+  return {
+    kindId: vehicle.kindId,
+    plate: vehicle.plate,
+    make: text(vehicle.make),
+    model: text(vehicle.model),
+    year: num(vehicle.year),
+    vin: text(vehicle.vin),
+    capacityKg: String(vehicle.capacityKg),
+    capacityVolumeM3: num(vehicle.capacityVolumeM3),
+    odometerKm: String(vehicle.odometerKm),
+    gpsDeviceId: text(vehicle.gpsDeviceId),
+    notes: text(vehicle.notes),
+  };
+}
+
+export function driverFields(m: Messages, users: readonly LinkedUser[]): FormField[] {
+  return [
+    { name: "fullName", label: m["drivers.field.fullName"], kind: "text", required: true, maxLength: 120 },
+    { name: "phone", label: m["drivers.field.phone"], kind: "tel", required: true, maxLength: 32 },
+    { name: "licenseNumber", label: m["drivers.field.licenseNumber"], kind: "text", maxLength: 40 },
+    { name: "licenseExpiresAt", label: m["drivers.field.licenseExpiresAt"], kind: "date" },
+    { name: "hireDate", label: m["drivers.field.hireDate"], kind: "date" },
+    {
+      name: "userId",
+      label: m["drivers.field.userId"],
+      kind: "select",
+      nullable: true,
+      options: [
+        { value: "", label: m["drivers.field.userNone"] },
+        ...users.map((user) => ({ value: user.id, label: user.phone === null ? user.fullName : `${user.fullName} · ${user.phone}` })),
+      ],
+    },
+    { name: "notes", label: m["drivers.field.notes"], kind: "textarea", maxLength: 2000 },
+  ];
+}
+
+export function driverInitial(driver: DriverRecord): FormValues {
+  return {
+    fullName: driver.fullName,
+    phone: driver.phone,
+    licenseNumber: text(driver.licenseNumber),
+    licenseExpiresAt: text(isoDay(driver.licenseExpiresAt)),
+    hireDate: text(isoDay(driver.hireDate)),
+    userId: text(driver.userId),
+    notes: text(driver.notes),
+  };
+}
+
+===== src\lib\i18n\app-messages.ts =====
+import type { AppLocale } from "./locales";
+
+const uz = {
+  "shell.nav": "Asosiy bo'limlar",
+  "shell.logout": "Chiqish",
+  "nav.clients": "Mijozlar",
+  "nav.vehicles": "Transport",
+  "nav.drivers": "Haydovchilar",
+  "common.search": "Qidirish",
+  "common.status": "Holat",
+  "common.status.active": "Faol",
+  "common.status.archived": "Arxiv",
+  "common.status.all": "Hammasi",
+  "common.apply": "Qo'llash",
+  "common.reset": "Tozalash",
+  "common.save": "Saqlash",
+  "common.saving": "Saqlanmoqda…",
+  "common.cancel": "Bekor qilish",
+  "common.edit": "Tahrirlash",
+  "common.archive": "Arxivlash",
+  "common.restore": "Qayta faollashtirish",
+  "common.back": "Orqaga",
+  "common.total": "Jami: {count}",
+  "common.noResults": "Hech narsa topilmadi. Qidiruv shartlarini o'zgartiring.",
+  "common.forbidden": "Bu bo'limni ko'rish uchun ruxsatingiz yo'q.",
+  "plan.usage.vehicles": "Transport: {used}/{max}",
+  "plan.limit.text": "{plan} tarifida {max} tagacha transport mumkin. Ko'proq qo'shish uchun tarifni yangilang.",
+  "plan.expired": "Sinov muddati tugagan. Davom etish uchun tarifni yangilang.",
+  "plan.upgrade": "Tarifni yangilash",
+  "plan.trialEnds": "Sinov tugashi: {date}",
+  "expiry.expired": "Muddati o'tgan: {days} kun",
+  "expiry.today": "Bugun tugaydi",
+  "expiry.soon": "{days} kun qoldi",
+  "expiry.ok": "Hujjatlar muddati: {date}",
+  "debt.none": "Qarz yo'q",
+  "debt.owes": "Qarz: {amount}",
+  "debt.credit": "Avans: {amount}",
+  "orderStatus.NEW": "Yangi",
+  "orderStatus.ASSIGNED": "Biriktirilgan",
+  "orderStatus.LOADING": "Yuklanmoqda",
+  "orderStatus.IN_TRANSIT": "Yo'lda",
+  "orderStatus.DELIVERED": "Yetkazildi",
+  "orderStatus.INVOICED": "Hisob-faktura berilgan",
+  "orderStatus.PAID": "To'langan",
+  "orderStatus.CANCELLED": "Bekor qilingan",
+  "clients.title": "Mijozlar",
+  "clients.add": "Mijoz qo'shish",
+  "clients.empty.title": "Hali mijoz yo'q",
+  "clients.empty.text": "Birinchi mijozni qo'shing — buyurtma va hisob-fakturalar shu yerdan boshlanadi.",
+  "clients.search.placeholder": "Nomi, STIR, telefon…",
+  "clients.field.name": "Nomi",
+  "clients.field.legalName": "Yuridik nomi",
+  "clients.field.tin": "STIR (INN)",
+  "clients.field.contactPerson": "Aloqa shaxsi",
+  "clients.field.phone": "Telefon",
+  "clients.field.email": "Email",
+  "clients.field.address": "Manzil",
+  "clients.field.city": "Shahar",
+  "clients.field.notes": "Izoh",
+  "clients.history.title": "Buyurtmalar tarixi",
+  "clients.history.empty": "Bu mijoz uchun hali buyurtma yo'q.",
+  "clients.history.more": "Oxirgi {shown} ta ko'rsatilgan, jami {total} ta.",
+  "vehicles.title": "Transport",
+  "vehicles.add": "Transport qo'shish",
+  "vehicles.empty.title": "Hali transport yo'q",
+  "vehicles.empty.text": "Birinchi transport vositasini qo'shing — keyin uni buyurtmalarga biriktirasiz.",
+  "vehicles.search.placeholder": "Davlat raqami, marka, GPS…",
+  "vehicles.filter.kind": "Turi",
+  "vehicles.filter.allKinds": "Barcha turlar",
+  "vehicles.field.plate": "Davlat raqami",
+  "vehicles.field.kind": "Turi",
+  "vehicles.field.make": "Marka",
+  "vehicles.field.model": "Model",
+  "vehicles.field.year": "Ishlab chiqarilgan yili",
+  "vehicles.field.vin": "VIN",
+  "vehicles.field.capacityKg": "Yuk sig'imi (kg)",
+  "vehicles.field.capacityVolume": "Hajmi (m³)",
+  "vehicles.field.odometer": "Yurgan masofa (km)",
+  "vehicles.field.gpsDeviceId": "GPS qurilma ID",
+  "vehicles.field.notes": "Izoh",
+  "vehicles.capacity": "{kg} kg",
+  "vehicles.noKinds": "Faol transport turi yo'q. Kompaniya egasi turlarni sozlashi kerak.",
+  "drivers.title": "Haydovchilar",
+  "drivers.add": "Haydovchi qo'shish",
+  "drivers.empty.title": "Hali haydovchi yo'q",
+  "drivers.empty.text": "Haydovchini qo'shing va uni tizimdagi foydalanuvchi hisobiga ulang.",
+  "drivers.search.placeholder": "Ismi, telefon, guvohnoma…",
+  "drivers.field.fullName": "F.I.O.",
+  "drivers.field.phone": "Telefon",
+  "drivers.field.licenseNumber": "Guvohnoma raqami",
+  "drivers.field.licenseExpiresAt": "Guvohnoma muddati",
+  "drivers.field.hireDate": "Ishga kirgan sana",
+  "drivers.field.userId": "Tizim foydalanuvchisi",
+  "drivers.field.userNone": "— biriktirilmagan —",
+  "drivers.field.notes": "Izoh",
+  "drivers.linked": "Tizimga ulangan: {name}",
+  "drivers.license": "Guvohnoma: {number}",
+  "apiError.PLAN_LIMIT_REACHED": "Tarif limiti tugadi: {used}/{max}. Tarifni yangilang.",
+  "apiError.SUBSCRIPTION_EXPIRED": "Obuna muddati tugagan. Tarifni yangilang.",
+  "apiError.NO_SUBSCRIPTION": "Faol obuna topilmadi.",
+  "apiError.PLATE_IN_USE": "Bu davlat raqami allaqachon mavjud.",
+  "apiError.GPS_DEVICE_IN_USE": "Bu GPS qurilma boshqa transportga biriktirilgan.",
+  "apiError.TIN_IN_USE": "Bu STIR bilan mijoz allaqachon mavjud.",
+  "apiError.PHONE_IN_USE": "Bu telefon raqami allaqachon mavjud.",
+  "apiError.USER_ALREADY_LINKED": "Bu foydalanuvchi boshqa haydovchiga biriktirilgan.",
+  "apiError.USER_NOT_DRIVER": "Faqat «Haydovchi» rolidagi foydalanuvchini biriktirish mumkin.",
+  "apiError.USER_NOT_FOUND": "Foydalanuvchi topilmadi.",
+  "apiError.KIND_NOT_FOUND": "Transport turi topilmadi.",
+  "apiError.KIND_INACTIVE": "Bu transport turi arxivda.",
+  "apiError.FORBIDDEN": "Bu amal uchun ruxsatingiz yo'q.",
+  "apiError.UNAUTHENTICATED": "Seans tugagan. Qayta kiring.",
+  "apiError.NOT_FOUND": "Yozuv topilmadi.",
+  "apiError.IN_USE": "Bu yozuv ishlatilmoqda, uni o'chirib bo'lmaydi. Arxivlang.",
+  "apiError.VALIDATION_FAILED": "Kiritilgan ma'lumotlarni tekshiring: {fields}",
+  "apiError.DUPLICATE": "Bunday yozuv allaqachon mavjud.",
+  "apiError.GENERIC": "Xatolik yuz berdi. Qayta urinib ko'ring.",
+  "apiError.NETWORK": "Tarmoq xatosi. Ulanishni tekshiring.",
+    "nav.inventory": "Ombor",
+  "nav.routing": "Marshrut",
+  "fleet.yes": "Ha",
+  "fleet.no": "Yo'q",
+  "fleet.none": "— tanlanmagan —",
+  "fleet.delete": "O'chirish",
+  "fleet.confirmDelete": "Yozuv o'chirilsinmi?",
+  "vehicle.documents.title": "Hujjatlar",
+  "vehicle.documents.empty": "Bu transport uchun hujjat yuklanmagan.",
+  "vehicle.documents.all": "Hujjatlar bo'limiga o'tish",
+  "fuel.title": "Yoqilg'i",
+  "fuel.add": "Quyishni qo'shish",
+  "fuel.empty": "Hali yoqilg'i yozuvi yo'q.",
+  "fuel.field.filledAt": "Sana",
+  "fuel.field.liters": "Litr",
+  "fuel.field.total": "Summa",
+  "fuel.field.currency": "Valyuta",
+  "fuel.field.odometer": "Odometr (km)",
+  "fuel.field.station": "Shoxobcha",
+  "fuel.field.fullTank": "To'liq bak",
+  "fuel.field.driver": "Haydovchi",
+  "fuel.liters": "{liters} l",
+  "fuel.km": "{km} km",
+  "fuel.per100": "{value} l/100 km",
+  "fuel.partial": "To'liq emas",
+  "fuel.anomaly": "Sarf odatdagidan yuqori",
+  "fuel.threshold": "Ogohlantirish chegarasi: {percent}%",
+  "fuel.thresholdLabel": "Chegara (%)",
+  "fuel.chart.title": "Yoqilg'i sarfi (l/100 km)",
+  "fuel.chart.empty": "Grafik uchun odometr ko'rsatkichli kamida ikkita to'liq quyish kerak.",
+  "fuel.chart.legend": "Qizil ustun odatdagidan yuqori sarfni bildiradi.",
+  "maintenance.title": "Texnik xizmat",
+  "maintenance.add": "Xizmatni qo'shish",
+  "maintenance.empty": "Hali texnik xizmat yozuvi yo'q.",
+  "maintenance.reminders": "Keyingi muddatlar",
+  "maintenance.clearReminder": "Eslatmani yopish",
+  "maintenance.field.type": "Xizmat turi",
+  "maintenance.field.performedAt": "Bajarilgan sana",
+  "maintenance.field.description": "Izoh",
+  "maintenance.field.vendor": "Ustaxona",
+  "maintenance.field.odometer": "Odometr (km)",
+  "maintenance.field.cost": "Xarajat",
+  "maintenance.field.currency": "Valyuta",
+  "maintenance.field.nextDueAt": "Keyingi sana",
+  "maintenance.field.nextDueKm": "Keyingi odometr (km)",
+  "maintenance.type.OIL": "Moy almashtirish",
+  "maintenance.type.TIRES": "Shinalar",
+  "maintenance.type.INSPECTION": "Texnik ko'rik",
+  "maintenance.type.REPAIR": "Ta'mirlash",
+  "maintenance.type.OTHER": "Boshqa",
+  "maintenance.due.overdue": "Muddati o'tgan",
+  "maintenance.due.soon": "Yaqinlashmoqda",
+  "maintenance.due.ok": "Rejada",
+  "maintenance.nextDate": "Sana: {date}",
+  "maintenance.nextKm": "Odometr: {km} km",
+  "inventory.title": "Ombor",
+  "inventory.add": "Mahsulot qo'shish",
+  "inventory.empty.title": "Ombor hali bo'sh",
+  "inventory.empty.text": "Birinchi mahsulotni qo'shing, keyin kirim va chiqimni yozib boring.",
+  "inventory.search.placeholder": "Artikul, nomi, joyi…",
+  "inventory.field.sku": "Artikul",
+  "inventory.field.name": "Nomi",
+  "inventory.field.unit": "O'lchov birligi",
+  "inventory.field.minQuantity": "Minimal qoldiq",
+  "inventory.field.unitCost": "Birlik narxi",
+  "inventory.field.currency": "Valyuta",
+  "inventory.field.location": "Joylashuvi",
+  "inventory.quantity": "{count} {unit}",
+  "inventory.lowStock": "Qoldiq kam",
+  "inventory.lowOnly": "Faqat kam qolganlar",
+  "inventory.move": "Harakat qo'shish",
+  "inventory.field.type": "Harakat turi",
+  "inventory.field.quantity": "Miqdor (tuzatishda manfiy bo'lishi mumkin)",
+  "inventory.field.note": "Izoh",
+  "inventory.field.vehicle": "Transport",
+  "inventory.field.occurredAt": "Sana",
+  "inventory.movement.IN": "Kirim",
+  "inventory.movement.OUT": "Chiqim",
+  "inventory.movement.ADJUSTMENT": "Tuzatish",
+  "inventory.history": "Harakatlar tarixi",
+  "inventory.history.empty": "Hali harakat yo'q.",
+  "routing.title": "Marshrut rejalashtirish",
+  "routing.intro": "Boshlang'ich nuqta va manzillarni kiriting. Tartib eng yaqin manzil usuli bilan tuziladi.",
+  "routing.start": "Boshlang'ich nuqta",
+  "routing.stops": "Manzillar",
+  "routing.field.name": "Nomi",
+  "routing.field.lat": "Kenglik",
+  "routing.field.lng": "Uzunlik",
+  "routing.addStop": "Manzil qo'shish",
+  "routing.removeStop": "Olib tashlash",
+  "routing.calculate": "Tartibni hisoblash",
+  "routing.calculating": "Hisoblanmoqda…",
+  "routing.result": "Taklif etilgan tartib",
+  "routing.total": "Jami: {km} km",
+  "routing.leg": "{km} km",
+  "routing.estimate": "Masofalar taxminiy, haqiqiy yo'l bo'yicha emas.",
+  "addon.title": "Bu imkoniyat tarifingizga kirmagan",
+  "addon.inventory": "Ombor hisobini yuritish uchun «Ombor» qo'shimchasini ulang.",
+  "addon.routing": "Marshrut rejalashtirish uchun «Marshrut» qo'shimchasini ulang.",
+  "apiError.ADDON_REQUIRED": "Bu imkoniyat tarifingizga kirmagan.",
+  "apiError.VEHICLE_NOT_ASSIGNED": "Bu transport sizga biriktirilmagan.",
+  "apiError.VEHICLE_NOT_FOUND": "Transport topilmadi.",
+  "apiError.DRIVER_NOT_FOUND": "Haydovchi topilmadi.",
+  "apiError.ODOMETER_CONFLICT": "Odometr ko'rsatkichi boshqa yozuvlarga zid.",
+  "apiError.FUTURE_DATE": "Sana kelajakda bo'lishi mumkin emas.",
+  "apiError.SKU_IN_USE": "Bunday artikul allaqachon mavjud.",
+  "apiError.INSUFFICIENT_STOCK": "Omborda buncha qoldiq yo'q.",
+  "apiError.QUANTITY_TOO_LARGE": "Miqdor juda katta.",
+  "apiError.ITEM_ARCHIVED": "Mahsulot arxivda.",
+  "apiError.INVALID_AMOUNT": "Summa noto'g'ri kiritilgan.",
+  "apiError.NO_STOPS": "Kamida bitta manzil kiriting.",
+  "apiError.TOO_MANY_STOPS": "Manzillar soni ko'p: eng ko'pi {max} ta.",
+  "apiError.DUPLICATE_STOP": "Manzillar takrorlangan.",
+  "apiError.INVALID_POINT": "Koordinatalar noto'g'ri.",
+} as const;
+
+export type AppMessageKey = keyof typeof uz;
+
+const ru: Record<AppMessageKey, string> = {
+  "shell.nav": "Основные разделы",
+  "shell.logout": "Выйти",
+  "nav.clients": "Клиенты",
+  "nav.vehicles": "Транспорт",
+  "nav.drivers": "Водители",
+  "common.search": "Поиск",
+  "common.status": "Статус",
+  "common.status.active": "Активные",
+  "common.status.archived": "Архив",
+  "common.status.all": "Все",
+  "common.apply": "Применить",
+  "common.reset": "Сбросить",
+  "common.save": "Сохранить",
+  "common.saving": "Сохранение…",
+
+===== src\components\app\ui.tsx =====
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { toneClass, usagePercent, type Messages, type Tone } from "@/lib/app-ui";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+
+const FIELD_CLASS =
+  "h-10 rounded-lg border border-line bg-bg px-3 text-sm text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent";
+
+export function Badge({ tone, children, testId }: { tone: Tone; children: ReactNode; testId?: string }) {
+  return (
+    <span
+      data-testid={testId}
+      className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium ${toneClass(tone)}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function PageHeader({
+  title,
+  total,
+  messages,
+  action,
+}: {
+  title: string;
+  total: number;
+  messages: Messages;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+        <p className="text-sm text-muted" data-testid="total">
+          {fillTemplate(messages["common.total"], { count: total })}
+        </p>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export function EmptyState({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
+  return (
+    <section
+      data-testid="empty-state"
+      className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-line bg-surface px-6 py-14 text-center"
+    >
+      <div aria-hidden="true" className="road-line w-24" />
+      <h2 className="text-xl font-semibold">{title}</h2>
+      <p className="max-w-md text-sm text-muted">{text}</p>
+      {children}
+    </section>
+  );
+}
+
+export function NoResults({ messages, resetHref }: { messages: Messages; resetHref: string }) {
+  return (
+    <section data-testid="no-results" className="rounded-2xl border border-line bg-surface p-8 text-center">
+      <p className="text-sm text-muted">{messages["common.noResults"]}</p>
+      <Link href={resetHref} className="mt-3 inline-block text-sm font-semibold underline underline-offset-2">
+        {messages["common.reset"]}
+      </Link>
+    </section>
+  );
+}
+
+export function ForbiddenNotice({ messages }: { messages: Messages }) {
+  return (
+    <p role="alert" data-testid="forbidden" className="rounded-2xl border border-line bg-surface p-6 text-sm">
+      {messages["common.forbidden"]}
+    </p>
+  );
+}
+
+export function FilterBar({
+  action,
+  q,
+  status,
+  placeholder,
+  messages,
+  children,
+}: {
+  action: string;
+  q: string | null;
+  status: string;
+  placeholder: string;
+  messages: Messages;
+  children?: ReactNode;
+}) {
+  return (
+    <form
+      method="get"
+      action={action}
+      role="search"
+      data-testid="filter-bar"
+      className="flex flex-wrap items-end gap-3 rounded-2xl border border-line bg-surface p-4"
+    >
+      <label className="flex min-w-48 flex-1 flex-col gap-1 text-sm">
+        <span className="font-medium">{messages["common.search"]}</span>
+        <input name="q" defaultValue={q ?? ""} placeholder={placeholder} data-testid="filter-q" className={FIELD_CLASS} />
+      </label>
+      {children}
+      <label className="flex flex-col gap-1 text-sm">
+        <span className="font-medium">{messages["common.status"]}</span>
+        <select name="status" defaultValue={status} data-testid="filter-status" className={FIELD_CLASS}>
+          <option value="active">{messages["common.status.active"]}</option>
+          <option value="archived">{messages["common.status.archived"]}</option>
+          <option value="all">{messages["common.status.all"]}</option>
+        </select>
+      </label>
+      <button type="submit" className="h-10 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink hover:brightness-95">
+        {messages["common.apply"]}
+      </button>
+      <Link href={action} className="flex h-10 items-center px-2 text-sm text-muted underline underline-offset-2 hover:text-ink">
+        {messages["common.reset"]}
+      </Link>
+    </form>
+  );
+}
+
+export function PlanUsageBar({
+  messages,
+  used,
+  max,
+  status,
+  planName,
+  trialEndsAt,
+}: {
+  messages: Messages;
+  used: number;
+  max: number;
+  status: "TRIAL" | "ACTIVE" | "EXPIRED";
+  planName: string;
+  trialEndsAt: string | null;
+}) {
+  const full = used >= max;
+  const expired = status === "EXPIRED";
+  const blocked = full || expired;
+  return (
+    <section data-testid="plan-usage" className="rounded-2xl border border-line bg-surface p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span className="font-semibold" data-testid="plan-usage-label">
+          {fillTemplate(messages["plan.usage.vehicles"], { used, max })}
+        </span>
+        <span className="text-muted">
+          {planName}
+          {status === "TRIAL" && trialEndsAt !== null ? ` · ${fillTemplate(messages["plan.trialEnds"], { date: trialEndsAt })}` : ""}
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={max}
+        aria-valuenow={Math.min(used, max)}
+        className="mt-3 h-2.5 overflow-hidden rounded-full bg-line"
+      >
+        <div className={`h-full rounded-full ${blocked ? "bg-red-600" : "bg-accent"}`} style={{ width: `${usagePercent(used, max)}%` }} />
+      </div>
+      {blocked ? (
+        <p role="status" data-testid="plan-limit-notice" className="mt-3 text-sm">
+          {expired ? messages["plan.expired"] : fillTemplate(messages["plan.limit.text"], { plan: planName, max })}{" "}
+          <Link href="/settings/billing" className="font-semibold underline underline-offset-2">
+            {messages["plan.upgrade"]}
+          </Link>
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+export function CardList({ children }: { children: ReactNode }) {
+  return <ul className="grid gap-4 md:grid-cols-2">{children}</ul>;
+}
+
+export const CARD_CLASS = "flex flex-col gap-3 rounded-2xl border border-line bg-surface p-5";
+export const SELECT_CLASS = FIELD_CLASS;
+export function UpgradeNotice({ messages, text }: { messages: Messages; text: string }) {
+  return (
+    <section data-testid="upgrade-notice" className="rounded-2xl border border-line bg-surface p-8 text-center">
+      <h2 className="text-xl font-semibold">{messages["addon.title"]}</h2>
+      <p className="mt-2 text-sm text-muted">{text}</p>
+      <Link href="/settings/billing" className="mt-4 inline-block text-sm font-semibold underline underline-offset-2">
+        {messages["plan.upgrade"]}
+      </Link>
+    </section>
+  );
+}
+
+===== src\components\app\form-panel.tsx =====
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+import {
+  apiErrorText,
+  fieldsToBody,
+  parseApiFailure,
+  type ErrorMessages,
+  type FormField,
+  type FormValues,
+} from "@/lib/app-ui";
+import { useHydrated } from "@/lib/use-hydrated";
+
+interface FormPanelProps {
+  buttonLabel: string;
+  variant: "primary" | "link";
+  endpoint: string;
+  method: "POST" | "PATCH";
+  fields: readonly FormField[];
+  initial: FormValues;
+  errors: ErrorMessages;
+  labels: { save: string; saving: string; cancel: string };
+  testId: string;
+}
+
+const INPUT_CLASS =
+  "w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent";
+
+function inputType(field: FormField): string {
+  if (field.kind === "tel") return "tel";
+  if (field.kind === "email") return "email";
+  if (field.kind === "number") return "number";
+  if (field.kind === "date") return "date";
+  return "text";
+}
+
+export function FormPanel({ buttonLabel, variant, endpoint, method, fields, initial, errors, labels, testId }: FormPanelProps) {
+  const router = useRouter();
+  const hydrated = useHydrated();
+  const [open, setOpen] = useState(false);
+  const [values, setValues] = useState<Record<string, string>>(initial);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  function close(): void {
+    setOpen(false);
+    setError(null);
+    setValues(initial);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    setError(null);
+    setPending(true);
+    try {
+      const response = await fetch(endpoint, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(fieldsToBody(fields, values)),
+      });
+      if (response.ok) {
+        setOpen(false);
+        if (method === "POST") setValues(initial);
+        router.refresh();
+        return;
+      }
+      let data: unknown = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+      setError(apiErrorText(errors, parseApiFailure(data)));
+    } catch {
+      setError(apiErrorText(errors, { code: "NETWORK" }));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const buttonClass =
+    variant === "primary"
+      ? "h-11 rounded-lg bg-accent px-5 font-semibold text-accent-ink hover:brightness-95"
+      : "text-sm font-medium text-muted underline underline-offset-2 hover:text-ink";
+
+  return (
+    <div data-ready={hydrated ? "true" : "false"} className={variant === "primary" ? "" : "inline-block"}>
+      {open ? null : (
+        <button type="button" data-testid={`${testId}-open`} className={buttonClass} onClick={() => setOpen(true)}>
+          {buttonLabel}
+        </button>
+      )}
+      {open ? (
+        <form
+          onSubmit={(event) => void submit(event)}
+          data-testid={`${testId}-form`}
+          className="mt-3 grid gap-3 rounded-2xl border border-line bg-bg p-4 sm:grid-cols-2"
+        >
+          {fields.map((field) => {
+            const id = `${testId}-${field.name}`;
+            const value = values[field.name] ?? "";
+            const onChange = (next: string): void => setValues((current) => ({ ...current, [field.name]: next }));
+            return (
+              <label key={field.name} htmlFor={id} className={`flex flex-col gap-1 text-sm ${field.kind === "textarea" ? "sm:col-span-2" : ""}`}>
+                <span className="font-medium">{field.label}</span>
+                {field.kind === "textarea" ? (
+                  <textarea id={id} data-testid={id} rows={3} maxLength={field.maxLength} value={value} onChange={(event) => onChange(event.target.value)} className={INPUT_CLASS} />
+                ) : field.kind === "select" ? (
+                  <select id={id} data-testid={id} required={field.required} value={value} onChange={(event) => onChange(event.target.value)} className={INPUT_CLASS}>
+                    {field.required === true && value === "" ? <option value="" /> : null}
+                    {(field.options ?? []).map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id={id}
+                    data-testid={id}
+                    type={inputType(field)}
+                    step={field.kind === "number" ? (field.step ?? "1") : undefined}
+                    min={field.kind === "number" ? 0 : undefined}
+                    maxLength={field.maxLength}
+                    required={field.required}
+                    value={value}
+                    onChange={(event) => onChange(event.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                )}
+              </label>
+            );
+          })}
+          {error === null ? null : (
+            <p role="alert" data-testid={`${testId}-error`} className="rounded-lg border border-line bg-surface px-3 py-2 text-sm sm:col-span-2">
+              {error}
+            </p>
+          )}
+          <div className="flex gap-3 sm:col-span-2">
+            <button type="submit" data-testid={`${testId}-submit`} disabled={pending} className="h-10 rounded-lg bg-accent px-5 text-sm font-semibold text-accent-ink hover:brightness-95 disabled:opacity-60">
+              {pending ? labels.saving : labels.save}
+            </button>
+            <button type="button" data-testid={`${testId}-cancel`} onClick={close} className="h-10 rounded-lg border border-line px-4 text-sm hover:border-ink">
+              {labels.cancel}
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
+===== tests\helpers\domain.ts =====
+import type { Currency, InvoiceStatus, OrderStatus, OrderType, Role, SubscriptionStatus } from "@prisma/client";
+import { normalizePlate } from "@/lib/plate";
+import { handleCreateClient, handleDeleteClient, handleGetClient, handleListClients, handleUpdateClient } from "@/server/clients/handlers";
+import type {
+  ActiveFilter,
+  ClientRecord,
+  DeleteResult,
+  DocumentOwner,
+  DomainDeps,
+  DriverRecord,
+  InvoiceDebtRow,
+  KindSummary,
+  ListQuery,
+  OrderSummary,
+  Page,
+  SubscriptionRecord,
+  VehicleKindRecord,
+  VehicleRecord,
+} from "@/server/domain/ports";
+import {
+  handleCreateDriver,
+  handleDeleteDriver,
+  handleGetDriver,
+  handleLinkableUsers,
+  handleListDrivers,
+  handleUpdateDriver,
+} from "@/server/drivers/handlers";
+import { ApiError, jsonResponse } from "@/server/http";
+import { handlePlanUsage } from "@/server/plans/handlers";
+import {
+  handleCreateVehicleKind,
+  handleDeleteVehicleKind,
+  handleListVehicleKinds,
+  handleUpdateVehicleKind,
+} from "@/server/vehicle-kinds/handlers";
+import { handleCreateVehicle, handleDeleteVehicle, handleGetVehicle, handleListVehicles, handleUpdateVehicle } from "@/server/vehicles/handlers";
+import { createTestWorld, jsonRequest, type RequestOptions, type TestWorld } from "./memory";
+
+export const DAY_MS = 86_400_000;
+export const TRIAL_PLAN = { code: "TRIAL", name: "Sinov", maxVehicles: 3, maxUsers: 3 };
+
+export async function json<T>(response: Response): Promise<T> {
+  return (await response.json()) as T;
+}
+
+interface StoredDocument {
+  id: string;
+  companyId: string;
+  vehicleId: string | null;
+  driverId: string | null;
+  clientId: string | null;
+  orderId: string | null;
+  title: string;
+  expiresAt: Date | null;
+  deletedAt: Date | null;
+}
+
+export interface DomainWorld {
+  world: TestWorld;
+  deps: DomainDeps;
+  call(method: string, path: string, options?: RequestOptions): Promise<Response>;
+  makeCompany(name: string, phone: string): Promise<{ companyId: string; ownerId: string; cookie: string }>;
+  login(companyId: string, role: Role, phone: string): Promise<{ userId: string; cookie: string }>;
+  setPlan(companyId: string, plan?: SubscriptionRecord["plan"], options?: { status?: SubscriptionStatus; trialEndsAt?: Date | null }): void;
+  clearSubscription(companyId: string): void;
+  markInUse(id: string): void;
+  addClient(companyId: string, name: string, overrides?: Partial<ClientRecord>): ClientRecord;
+  addKind(companyId: string, code: string, overrides?: Partial<VehicleKindRecord>): VehicleKindRecord;
+  addVehicle(companyId: string, kindId: string, plate: string, overrides?: Partial<VehicleRecord>): VehicleRecord;
+  addDriver(companyId: string, fullName: string, phone: string, overrides?: Partial<DriverRecord>): DriverRecord;
+  addInvoice(companyId: string, clientId: string, row: { currency: Currency; status: InvoiceStatus; totalMinor: bigint; paidMinor: bigint }): void;
+  addOrder(companyId: string, clientId: string, number: string): void;
+  addDocument(companyId: string, input: { vehicleId?: string; driverId?: string; title?: string; expiresAt: Date | null; deletedAt?: Date | null }): void;
+}
+
+const matches = (q: string | null, ...fields: Array<string | null>): boolean =>
+  q === null || fields.some((field) => field !== null && field.toLowerCase().includes(q.toLowerCase()));
+const activeOk = (status: ActiveFilter, isActive: boolean): boolean => status === "all" || (status === "active") === isActive;
+const pageOf = <T>(rows: T[], query: ListQuery): Page<T> => ({ items: rows.slice(query.offset, query.offset + query.limit), total: rows.length });
+const definedOnly = <T extends object>(patch: T): Partial<T> =>
+  Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) as Partial<T>;
+
+function own<T extends { companyId: string }>(map: Map<string, T>, companyId: string, id: string): T | null {
+  const row = map.get(id);
+  return row !== undefined && row.companyId === companyId ? row : null;
+}
+
+export function createDomainWorld(): DomainWorld {
+  const world = createTestWorld();
+  const now = world.deps.now;
+  let seq = 0;
+  const nextId = (prefix: string): string => {
+    seq += 1;
+    return `${prefix}_d${seq}`;
+  };
+  const inUse = new Set<string>();
+  const warnDays = new Map<string, number>();
+  const subscriptions = new Map<string, SubscriptionRecord>();
+  const clients = new Map<string, ClientRecord>();
+  const kinds = new Map<string, VehicleKindRecord>();
+  const vehicles = new Map<string, VehicleRecord>();
+  const drivers = new Map<string, DriverRecord>();
+  const invoices: Array<InvoiceDebtRow & { companyId: string }> = [];
+  const orders: Array<OrderSummary & { companyId: string; clientId: string }> = [];
+  const documents: StoredDocument[] = [];
+
+  const remove = <T extends { companyId: string }>(map: Map<string, T>, companyId: string, id: string): DeleteResult => {
+    if (own(map, companyId, id) === null) return "not_found";
+    if (inUse.has(id)) return "in_use";
+    map.delete(id);
+    return "deleted";
+  };
+  const kindSummary = (kindId: string): KindSummary => {
+    const kind = kinds.get(kindId);
+    if (kind === undefined) throw new Error(`unknown kind ${kindId}`);
+    return { id: kind.id, code: kind.code, name: kind.name, nameRu: kind.nameRu, nameEn: kind.nameEn };
+  };
+  const linkedUser = (userId: string | null): DriverRecord["user"] => {
+    const user = userId === null ? undefined : world.users.get(userId);
+    return user === undefined ? null : { id: user.id, fullName: user.fullName, phone: user.phone };
+  };
+  const companyVehicles = (companyId: string): VehicleRecord[] => [...vehicles.values()].filter((v) => v.companyId === companyId);
+  const companyDrivers = (companyId: string): DriverRecord[] => [...drivers.values()].filter((d) => d.companyId === companyId);
+
+  function assertVehicleUnique(companyId: string, plate: string | undefined, gps: string | null | undefined, selfId: string | null): void {
+    const others = companyVehicles(companyId).filter((v) => v.id !== selfId);
+    if (plate !== undefined && others.some((v) => v.plate === plate)) throw new ApiError(409, "PLATE_IN_USE");
+    if (gps !== undefined && gps !== null && others.some((v) => v.gpsDeviceId === gps)) throw new ApiError(409, "GPS_DEVICE_IN_USE");
+  }
+  function assertDriverUnique(companyId: string, phone: string | undefined, userId: string | null | undefined, selfId: string | null): void {
+    const others = companyDrivers(companyId).filter((d) => d.id !== selfId);
+    if (phone !== undefined && others.some((d) => d.phone === phone)) throw new ApiError(409, "PHONE_IN_USE");
+    if (userId !== undefined && userId !== null && others.some((d) => d.userId === userId)) throw new ApiError(409, "USER_ALREADY_LINKED");
+  }
+
+  const deps: DomainDeps = {
+    sessions: world.deps.sessions,
+    users: world.deps.users,
+    engine: world.deps.engine,
+    appUrl: world.deps.appUrl,
+    now,
+    clients: {
+      async list(companyId, query) {
+        const rows = [...clients.values()]
+          .filter((c) => c.companyId === companyId && activeOk(query.status, c.isActive) && matches(query.q, c.name, c.legalName, c.tin, c.phone, c.contactPerson))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        return pageOf(rows.map((c) => ({ ...c })), query);
+      },
+      async findById(companyId, id) {
+        const row = own(clients, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async create(companyId, input) {
+        if (input.tin !== null && [...clients.values()].some((c) => c.companyId === companyId && c.tin === input.tin)) {
+          throw new ApiError(409, "TIN_IN_USE");
+        }
+        const record: ClientRecord = { ...input, id: nextId("client"), companyId, createdAt: now(), updatedAt: now() };
+        clients.set(record.id, record);
+        return { ...record };
+      },
+      async update(companyId, id, patch) {
+        const row = own(clients, companyId, id);
+        if (row === null) return null;
+        if (patch.tin !== undefined && patch.tin !== null && [...clients.values()].some((c) => c.id !== id && c.companyId === companyId && c.tin === patch.tin)) {
+          throw new ApiError(409, "TIN_IN_USE");
+        }
+        Object.assign(row, definedOnly(patch));
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        return remove(clients, companyId, id);
+      },
+      async invoiceRows(companyId, ids) {
+        return invoices.filter((i) => i.companyId === companyId && ids.includes(i.clientId)).map(({ companyId: _ignored, ...row }) => row);
+      },
+      async recentOrders(companyId, clientId, limit) {
+        const rows = orders.filter((o) => o.companyId === companyId && o.clientId === clientId).reverse();
+        return { items: rows.slice(0, limit).map(({ companyId: _a, clientId: _b, ...order }) => order), total: rows.length };
+      },
+    },
+    vehicleKinds: {
+      async list(companyId, status) {
+        return [...kinds.values()]
+          .filter((k) => k.companyId === companyId && activeOk(status, k.isActive))
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+          .map((k) => ({ ...k }));
+      },
+      async findById(companyId, id) {
+        const row = own(kinds, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async create(companyId, input) {
+        if ([...kinds.values()].some((k) => k.companyId === companyId && k.code === input.code)) throw new ApiError(409, "CODE_IN_USE");
+        const record: VehicleKindRecord = { ...input, id: nextId("kind"), companyId, createdAt: now(), updatedAt: now() };
+        kinds.set(record.id, record);
+        return { ...record };
+      },
+      async update(companyId, id, patch) {
+        const row = own(kinds, companyId, id);
+        if (row === null) return null;
+        Object.assign(row, definedOnly(patch));
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        const row = own(kinds, companyId, id);
+        if (row !== null && [...vehicles.values()].some((v) => v.kindId === id)) return "in_use";
+        return remove(kinds, companyId, id);
+      },
+    },
+    vehicles: {
+      async list(companyId, query) {
+        const rows = companyVehicles(companyId)
+          .filter(
+            (v) =>
+              activeOk(query.status, v.isActive) &&
+              (query.kindId === null || v.kindId === query.kindId) &&
+              (query.q === null ||
+                (normalizePlate(query.q) !== "" && v.plate.includes(normalizePlate(query.q))) ||
+                matches(query.q, v.make, v.model, v.gpsDeviceId, v.vin)),
+          )
+          .sort((a, b) => a.plate.localeCompare(b.plate));
+        return pageOf(rows.map((v) => ({ ...v })), query);
+      },
+      async findById(companyId, id) {
+        const row = own(vehicles, companyId, id);
+        return row === null ? null : { ...row };
+      },
+      async createWithinLimit(companyId, input, maxActive) {
+        const used = companyVehicles(companyId).filter((v) => v.isActive).length;
+        if (maxActive !== null && input.isActive && used >= maxActive) return { ok: false, used };
+        assertVehicleUnique(companyId, input.plate, input.gpsDeviceId, null);
+        const record: VehicleRecord = { ...input, id: nextId("vehicle"), companyId, kind: kindSummary(input.kindId) };
+        vehicles.set(record.id, record);
+        return { ok: true, vehicle: { ...record } };
+      },
+      async update(companyId, id, patch) {
+        const row = own(vehicles, companyId, id);
+        if (row === null) return null;
+        assertVehicleUnique(companyId, patch.plate, patch.gpsDeviceId, id);
+        Object.assign(row, definedOnly(patch));
+        if (patch.kindId !== undefined) row.kind = kindSummary(patch.kindId);
+        return { ...row };
+      },
+      async delete(companyId, id) {
+        return remove(vehicles, companyId, id);
+      },
+    },
+    drivers: {
+      async list(companyId, query) {
+        const rows = companyDrivers(companyId)
+
+===== tests\helpers\finance.ts =====
+import type { Currency, InvoiceStatus, OrderStatus, Role } from "@prisma/client";
+import { RATE_SCALE } from "@/lib/money";
+import type { FinanceDeps } from "@/server/finance/ports";
+import { jsonResponse } from "@/server/http";
+import {
+  handleCreateInvoice, handleGetInvoice, handleInvoicePdf, handleListInvoices, handleSendInvoice, handleUpdateInvoice, handleVoidInvoice,
+} from "@/server/invoices/handlers";
+import type {
+  InvoiceContent, InvoiceItemRecord, InvoiceRecord, InvoiceRepo, InvoiceSummary, NewInvoiceItem,
+} from "@/server/invoices/ports";
+import { deriveInvoiceStatus, isOverdue } from "@/server/invoices/service";
+import type { OrderRecord, OrderRepo } from "@/server/orders/ports";
+import {
+  handleGetPayment, handleListPayments, handlePaymentSummary, handleRecordPayment, handleVoidPayment,
+} from "@/server/payments/handlers";
+import type { PaymentRecord, PaymentRepo, PaymentTotalsRow } from "@/server/payments/ports";
+import type { AuditEntry } from "@/server/ports";
+import { createDomainWorld, type DomainWorld } from "./domain";
+import { jsonRequest, type RequestOptions } from "./memory";
+
+export const json = async <T>(response: Response): Promise<T> => (await response.json()) as T;
+
+export interface FinSetup {
+  companyId: string;
+  ownerId: string;
+  cookie: string;
+  clientId: string;
+  clientName: string;
+}
+
+export interface AddInvoiceOptions {
+  status?: InvoiceStatus;
+  totalMinor?: bigint;
+  currency?: Currency;
+  orderIds?: string[];
+  issueDate?: Date;
+  dueDate?: Date | null;
+}
+
+export interface FinanceWorld {
+  dw: DomainWorld;
+  deps: FinanceDeps;
+  audit: AuditEntry[];
+  orderEvents: Array<{ orderId: string; from: OrderStatus; to: OrderStatus }>;
+  call(method: string, path: string, options?: RequestOptions): Promise<Response>;
+  raw(method: string, path: string, init: { cookie?: string; body?: string; contentType?: string }): Promise<Response>;
+  setup(name: string, phone: string): Promise<FinSetup>;
+  login(setup: FinSetup, role: Role, phone: string): Promise<{ userId: string; cookie: string }>;
+  addOrder(setup: FinSetup, status?: OrderStatus, overrides?: Partial<OrderRecord>): OrderRecord;
+  addInvoice(setup: FinSetup, options?: AddInvoiceOptions): InvoiceRecord;
+  setRate(companyId: string, currency: Currency, rateScaled: bigint): void;
+  orderStatus(orderId: string): OrderStatus;
+  setOrderStatus(orderId: string, status: OrderStatus): void;
+  invoice(id: string): InvoiceRecord;
+  payment(id: string): PaymentRecord;
+}
+
+const unused = (): never => {
+  throw new Error("not used in finance route tests");
+};
+
+export function createFinanceWorld(): FinanceWorld {
+  const dw = createDomainWorld();
+  const audit: AuditEntry[] = [];
+  const orderEvents: FinanceWorld["orderEvents"] = [];
+  const orderRows = new Map<string, OrderRecord>();
+  const invoiceRows = new Map<string, InvoiceRecord>();
+  const paymentRows = new Map<string, PaymentRecord>();
+  const rates = new Map<string, bigint>();
+  const counters = new Map<string, number>();
+  let seq = 0;
+  const nextId = (prefix: string): string => {
+    seq += 1;
+    return `${prefix}_f${seq}`;
+  };
+
+  const activePaid = (invoiceId: string): bigint =>
+    [...paymentRows.values()]
+      .filter((payment) => payment.invoiceId === invoiceId && payment.voidedAt === null)
+      .reduce((sum, payment) => sum + payment.appliedMinor, 0n);
+  const view = (row: InvoiceRecord): InvoiceRecord => ({ ...row, paidMinor: activePaid(row.id), items: row.items.map((item) => ({ ...item })) });
+  const ownInvoice = (companyId: string, id: string): InvoiceRecord | null => {
+    const row = invoiceRows.get(id);
+    return row !== undefined && row.companyId === companyId ? row : null;
+  };
+  const ownPayment = (companyId: string, id: string): PaymentRecord | null => {
+    const row = paymentRows.get(id);
+    return row !== undefined && row.companyId === companyId ? row : null;
+  };
+  const toItems = (invoiceId: string, items: readonly NewInvoiceItem[]): InvoiceItemRecord[] =>
+    items.map((item, index) => ({ ...item, id: `${invoiceId}_item${index}` }));
+
+  const orders: OrderRepo = {
+    list: unused,
+    events: unused,
+    create: unused,
+    update: unused,
+    assign: unused,
+    activeTrips: unused,
+    scheduleTrips: unused,
+    async find(companyId, id) {
+      const row = orderRows.get(id);
+      return row !== undefined && row.companyId === companyId ? { ...row } : null;
+    },
+    async transition(companyId, id, change) {
+      const row = orderRows.get(id);
+      if (row === undefined || row.companyId !== companyId) return { ok: false, reason: "NOT_FOUND" };
+      if (row.status !== change.from) return { ok: false, reason: "STALE" };
+      row.status = change.to;
+      orderEvents.push({ orderId: id, from: change.from, to: change.to });
+      return { ok: true, order: { ...row } };
+    },
+  };
+
+  const invoices: InvoiceRepo = {
+    async list(companyId, query) {
+      const rows = [...invoiceRows.values()]
+        .filter(
+          (row) =>
+            row.companyId === companyId &&
+            (query.status === null || row.status === query.status) &&
+            (query.clientId === null || row.clientId === query.clientId) &&
+            (query.q === null || row.number.toLowerCase().includes(query.q.toLowerCase())) &&
+            (query.from === null || row.issueDate.getTime() >= query.from.getTime()) &&
+            (query.to === null || row.issueDate.getTime() <= query.to.getTime()) &&
+            (!query.overdueOnly || isOverdue(row, query.now)),
+        )
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
+      const items: InvoiceSummary[] = rows.slice(query.offset, query.offset + query.limit).map((row) => {
+        const { items: _items, ...summary } = view(row);
+        return summary;
+      });
+      return { items, total: rows.length };
+    },
+    async find(companyId, id) {
+      const row = ownInvoice(companyId, id);
+      return row === null ? null : view(row);
+    },
+    async create(companyId, content, year, entry) {
+      const sequence = (counters.get(companyId) ?? 0) + 1;
+      counters.set(companyId, sequence);
+      const id = nextId("invoice");
+      const client = await dw.deps.clients.findById(companyId, content.clientId);
+      const record: InvoiceRecord = {
+        id, companyId, number: `INV-${year}-${String(sequence).padStart(6, "0")}`, clientId: content.clientId, clientName: client === null ? "" : client.name,
+        status: "DRAFT", currency: content.currency, exchangeRateScaled: content.exchangeRateScaled, issueDate: content.issueDate, dueDate: content.dueDate,
+        subtotalMinor: content.subtotalMinor, taxRateBps: content.taxRateBps, taxMinor: content.taxMinor, totalMinor: content.totalMinor, paidMinor: 0n,
+        notes: content.notes, sentAt: null, voidedAt: null, createdAt: dw.deps.now(), items: toItems(id, content.items),
+      };
+      invoiceRows.set(id, record);
+      audit.push({ ...entry, entityId: id });
+      return view(record);
+    },
+    async updateDraft(companyId, id, content: InvoiceContent, entry) {
+      const row = ownInvoice(companyId, id);
+      if (row === null) return { ok: false, reason: "NOT_FOUND" };
+      if (row.status !== "DRAFT") return { ok: false, reason: "NOT_DRAFT" };
+      Object.assign(row, {
+        clientId: content.clientId, currency: content.currency, exchangeRateScaled: content.exchangeRateScaled, issueDate: content.issueDate, dueDate: content.dueDate,
+        subtotalMinor: content.subtotalMinor, taxRateBps: content.taxRateBps, taxMinor: content.taxMinor, totalMinor: content.totalMinor, notes: content.notes,
+        items: toItems(row.id, content.items),
+      });
+      audit.push({ ...entry, entityId: id });
+      return { ok: true, invoice: view(row) };
+    },
+    async markSent(companyId, id, change, entry) {
+      const row = ownInvoice(companyId, id);
+      if (row === null) return { ok: false, reason: "NOT_FOUND" };
+      if (row.status !== "DRAFT") return { ok: false, reason: "NOT_DRAFT" };
+      row.status = "SENT";
+      row.sentAt = change.sentAt;
+      row.exchangeRateScaled = change.exchangeRateScaled;
+      audit.push({ ...entry, entityId: id });
+      return { ok: true, invoice: view(row) };
+    },
+    async voidInvoice(companyId, id, at, entry) {
+      const row = ownInvoice(companyId, id);
+      if (row === null) return { ok: false, reason: "NOT_FOUND" };
+      if (row.status !== "DRAFT" && row.status !== "SENT" && row.status !== "PARTIAL") return { ok: false, reason: "NOT_VOIDABLE" };
+      if (activePaid(id) > 0n) return { ok: false, reason: "HAS_PAYMENTS" };
+      row.status = "VOID";
+      row.voidedAt = at;
+      audit.push({ ...entry, entityId: id });
+      return { ok: true, invoice: view(row) };
+    },
+    async orderIdsOnActiveInvoices(companyId, orderIds, excludeInvoiceId) {
+      const taken = new Set<string>();
+      for (const row of invoiceRows.values()) {
+        if (row.companyId !== companyId || row.status === "VOID" || row.id === excludeInvoiceId) continue;
+        for (const item of row.items) if (item.orderId !== null && orderIds.includes(item.orderId)) taken.add(item.orderId);
+      }
+      return [...taken];
+    },
+    async exchangeRateSnapshot(companyId, currency) {
+      return currency === "UZS" ? RATE_SCALE : (rates.get(`${companyId}:${currency}`) ?? null);
+    },
+  };
+
+  const payments: PaymentRepo = {
+    async list(companyId, query) {
+      const rows = [...paymentRows.values()]
+        .filter(
+          (row) =>
+            row.companyId === companyId &&
+            (query.invoiceId === null || row.invoiceId === query.invoiceId) &&
+            (query.clientId === null || row.clientId === query.clientId) &&
+            (query.from === null || row.paidAt.getTime() >= query.from.getTime()) &&
+            (query.to === null || row.paidAt.getTime() <= query.to.getTime()) &&
+            (query.includeVoided || row.voidedAt === null),
+        )
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
+      return { items: rows.slice(query.offset, query.offset + query.limit).map((row) => ({ ...row })), total: rows.length };
+    },
+    async find(companyId, id) {
+      const row = ownPayment(companyId, id);
+      return row === null ? null : { ...row };
+    },
+    async record(companyId, invoiceId, input, entry) {
+      const invoice = ownInvoice(companyId, invoiceId);
+      if (invoice === null) return { ok: false, reason: "NOT_FOUND" };
+      if (invoice.status !== "SENT" && invoice.status !== "PARTIAL" && invoice.status !== "PAID") return { ok: false, reason: "NOT_PAYABLE", status: invoice.status };
+      const paid = activePaid(invoiceId);
+      const remaining = invoice.totalMinor - paid;
+      if (input.appliedMinor > remaining) return { ok: false, reason: "OVERPAYMENT", remainingMinor: remaining };
+      const id = nextId("payment");
+      const payment: PaymentRecord = {
+        id, companyId, invoiceId, invoiceNumber: invoice.number, clientId: invoice.clientId, clientName: invoice.clientName, amountMinor: input.amountMinor,
+        currency: input.currency, exchangeRateScaled: input.exchangeRateScaled, appliedMinor: input.appliedMinor, method: input.method, paidAt: input.paidAt,
+        reference: input.reference, notes: input.notes, recordedById: input.recordedById, voidedAt: null, createdAt: dw.deps.now(),
+      };
+      paymentRows.set(id, payment);
+      invoice.status = deriveInvoiceStatus(invoice.totalMinor, paid + input.appliedMinor);
+      audit.push({ ...entry, entityId: id });
+      return { ok: true, payment: { ...payment }, invoice: view(invoice) };
+    },
+    async voidPayment(companyId, id, change, entry) {
+      const payment = ownPayment(companyId, id);
+      if (payment === null) return { ok: false, reason: "NOT_FOUND" };
+      if (payment.voidedAt !== null) return { ok: false, reason: "ALREADY_VOID" };
+      const invoice = ownInvoice(companyId, payment.invoiceId);
+      if (invoice === null) return { ok: false, reason: "NOT_FOUND" };
+      const previousInvoiceStatus = invoice.status;
+      payment.voidedAt = change.at;
+      if (invoice.status !== "VOID") invoice.status = deriveInvoiceStatus(invoice.totalMinor, activePaid(invoice.id));
+      audit.push({ ...entry, entityId: id });
+      return { ok: true, payment: { ...payment }, invoice: view(invoice), previousInvoiceStatus };
+    },
+    async totals(companyId, query) {
+      const rows = new Map<string, PaymentTotalsRow>();
+      const rowFor = (clientId: string, clientName: string, currency: Currency): PaymentTotalsRow => {
+
+===== e2e\billing.spec.ts =====
+import { createHash, randomBytes, randomInt } from "node:crypto";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { PrismaClient, type SubscriptionStatus } from "@prisma/client";
+import { Redis } from "ioredis";
+import { SESSION_COOKIE } from "../src/lib/auth-paths";
+import { ADD_ONS, PLANS } from "../src/lib/catalog";
+import { servicesReachable } from "./helpers/services";
+
+const E2E_DATABASE_URL = "postgresql://e2e:e2e@localhost:5432/yolnoma_e2e";
+const E2E_REDIS_URL = "redis://localhost:6379";
+const DAY_MS = 86_400_000;
+
+function planOf(code: string) {
+  const plan = PLANS.find((entry) => entry.code === code);
+  if (plan === undefined) throw new Error(`plan ${code} is not in the catalogue`);
+  return plan;
+}
+
+async function getJson(page: Page, path: string) {
+  return page.evaluate(async (target) => {
+    const response = await fetch(target);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return { status: response.status, body: (await response.json()) as Record<string, any> };
+  }, path);
+}
+
+async function postJson(page: Page, path: string, payload: unknown) {
+  return page.evaluate(
+    async ({ target, data }) => {
+      const response = await fetch(target, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return { status: response.status, body: (await response.json()) as Record<string, any> };
+    },
+    { target: path, data: payload },
+  );
+}
+
+async function signIn(context: BrowserContext, baseURL: string | undefined, token: string) {
+  await context.clearCookies();
+  await context.addCookies([{ name: SESSION_COOKIE, value: token, url: baseURL ?? "" }]);
+}
+
+test.describe("without a session", () => {
+  test("the billing APIs refuse anonymous callers", async ({ request }) => {
+    for (const path of ["/api/billing/subscription", "/api/billing/addons"]) {
+      expect((await request.get(path)).status(), path).toBe(401);
+    }
+  });
+
+  test("the billing page needs a session", async ({ page }) => {
+    await page.goto("/settings/billing");
+    expect(new URL(page.url()).pathname).not.toBe("/settings/billing");
+  });
+});
+
+test.describe("with a session", () => {
+  let db: PrismaClient | undefined;
+  let redis: Redis | undefined;
+
+  test.beforeAll(async () => {
+    if (!(await servicesReachable())) {
+      test.skip(true, "needs postgres and redis: run npm run db:up");
+    }
+    db = new PrismaClient({ datasourceUrl: E2E_DATABASE_URL });
+    redis = new Redis(E2E_REDIS_URL);
+    // Insert-only, exactly like prisma/seed.ts: never overwrites prices edited later.
+    for (const plan of PLANS) await db.plan.upsert({ where: { code: plan.code }, update: {}, create: plan });
+    for (const addOn of ADD_ONS) await db.addOn.upsert({ where: { code: addOn.code }, update: {}, create: addOn });
+  });
+
+  test.afterAll(async () => {
+    await db?.$disconnect();
+    redis?.disconnect();
+  });
+
+  function services(): { prisma: PrismaClient; store: Redis } {
+    if (db === undefined || redis === undefined) throw new Error("services are not connected");
+    return { prisma: db, store: redis };
+  }
+
+  async function seedCompany(suffix: string, status: SubscriptionStatus, planCode = "TRIAL") {
+    const { prisma, store } = services();
+    const phone = `+99890${randomInt(1_000_000, 9_999_999)}`;
+    const { id: companyId } = await prisma.company.create({ data: { name: `E2E billing ${suffix}` } });
+    const user = await prisma.user.create({
+      data: { companyId, role: "OWNER", status: "ACTIVE", fullName: "E2E Owner", phone },
+    });
+    const plan = await prisma.plan.findUniqueOrThrow({ where: { code: planCode } });
+    const now = Date.now();
+    const subscription = await prisma.subscription.create({
+      data: {
+        companyId,
+        planId: plan.id,
+        status,
+        trialEndsAt: status === "TRIAL" ? new Date(now + 14 * DAY_MS) : null,
+        currentPeriodStart: new Date(now - DAY_MS),
+        currentPeriodEnd: new Date(now + (status === "TRIAL" ? 14 : status === "ACTIVE" ? 30 : -1) * DAY_MS),
+        expiredAt: status === "EXPIRED" ? new Date(now - DAY_MS) : null,
+      },
+    });
+    const token = randomBytes(32).toString("base64url");
+    await store.set(
+      `session:${createHash("sha256").update(token).digest("hex")}`,
+      JSON.stringify({ userId: user.id, createdAt: new Date().toISOString() }),
+      "EX",
+      600,
+    );
+    return { companyId, userId: user.id, subscriptionId: subscription.id, token };
+  }
+
+  test("a trial company sees the days left, its usage and every plan with prices from the catalogue", async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const owner = await seedCompany(randomBytes(4).toString("hex"), "TRIAL");
+    await signIn(context, baseURL, owner.token);
+    await page.goto("/settings/billing");
+
+    const banner = page.getByTestId("billing-banner");
+    await expect(banner).toHaveAttribute("data-kind", "trial");
+    await expect(banner).toContainText("14");
+    await expect(page.getByTestId("usage-vehicles")).toContainText(`0/${planOf("TRIAL").maxVehicles}`);
+
+    for (const plan of PLANS) await expect(page.getByTestId(`plan-${plan.code}`)).toBeVisible();
+    await expect(page.getByTestId("plan-TRIAL")).toHaveAttribute("data-current", "true");
+    await expect(page.getByTestId("plan-STARTER")).toHaveAttribute("data-current", "false");
+
+    const price = (await page.getByTestId("plan-price-STARTER").textContent()) ?? "";
+    expect(price.replace(/\D/g, "")).toContain((planOf("STARTER").monthlyPriceMinor / 100n).toString());
+  });
+
+  test("an expired company sees the expired banner and can still use billing", async ({ page, context, baseURL }) => {
+    const owner = await seedCompany(randomBytes(4).toString("hex"), "EXPIRED");
+    await signIn(context, baseURL, owner.token);
+    await page.goto("/settings/billing");
+
+    await expect(page.getByTestId("billing-banner")).toHaveAttribute("data-kind", "expired");
+    await expect(page.getByTestId("plan-action-STARTER")).toBeVisible();
+    await expect(page.getByTestId("enterprise-contact")).toBeVisible();
+
+    const subscription = await getJson(page, "/api/billing/subscription");
+    expect(subscription.status).toBe(200);
+    expect(subscription.body.subscription).toMatchObject({ status: "EXPIRED", readOnly: true });
+  });
+
+  test("a company never sees another company's plan or add-ons", async ({ page, context, baseURL }) => {
+    const { prisma } = services();
+    const suffix = randomBytes(4).toString("hex");
+    const mine = await seedCompany(suffix, "TRIAL");
+    const other = await seedCompany(`${suffix}-other`, "ACTIVE", "BUSINESS");
+    const gps = await prisma.addOn.findUniqueOrThrow({ where: { code: "GPS" } });
+    await prisma.subscriptionAddOn.create({
+      data: {
+        companyId: other.companyId,
+        subscriptionId: other.subscriptionId,
+        addOnId: gps.id,
+        activatedAt: new Date(),
+        expiresAt: null,
+      },
+    });
+
+    await signIn(context, baseURL, mine.token);
+    await page.goto("/settings/billing");
+    await expect(page.getByTestId("addon-state-GPS")).toHaveAttribute("data-state", "AVAILABLE");
+
+    const spoofed = await getJson(page, `/api/billing/subscription?companyId=${other.companyId}`);
+    expect(spoofed.body.subscription).toMatchObject({ planCode: "TRIAL", status: "TRIAL" });
+    const spoofedAddOns = await getJson(page, `/api/billing/addons?companyId=${other.companyId}`);
+    expect(spoofedAddOns.body.addOns.find((entry: { code: string }) => entry.code === "GPS")).toMatchObject({ state: "AVAILABLE" });
+
+    await signIn(context, baseURL, other.token);
+    await page.reload();
+    await expect(page.getByTestId("addon-state-GPS")).toHaveAttribute("data-state", "ACTIVE");
+    await expect(page.getByTestId("plan-BUSINESS")).toHaveAttribute("data-current", "true");
+  });
+
+  test("the enterprise contact request creates a lead for this company only", async ({ page, context, baseURL }) => {
+    const { prisma } = services();
+    const suffix = randomBytes(4).toString("hex");
+    const mine = await seedCompany(suffix, "TRIAL");
+    const other = await seedCompany(`${suffix}-other`, "TRIAL");
+
+    await signIn(context, baseURL, mine.token);
+    await page.goto("/settings/billing");
+    await page.getByTestId("enterprise-contact").click();
+    await page.getByTestId("request-name").fill("Aziz Karimov");
+    await page.getByTestId("request-phone").fill("+998 90 123 45 67");
+    await page.getByTestId("request-note").fill("Need a quote");
+    await page.getByTestId("request-submit").click();
+
+    await expect(page.getByTestId("billing-notice")).toHaveAttribute("data-kind", "ok");
+    await expect(page.getByTestId("request-form")).toHaveCount(0);
+
+    const leads = await prisma.addOnLead.findMany({ where: { companyId: mine.companyId } });
+    expect(leads).toHaveLength(1);
+    expect(leads[0]).toMatchObject({
+      kind: "ENTERPRISE",
+      addOnCode: null,
+      requestedById: mine.userId,
+      contactPhone: "+998901234567",
+      note: "Need a quote",
+      status: "NEW",
+    });
+    expect(await prisma.addOnLead.count({ where: { companyId: other.companyId } })).toBe(0);
+  });
+
+  test("an add-on request marks the add-on as requested and a second request is refused", async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const { prisma } = services();
+    const mine = await seedCompany(randomBytes(4).toString("hex"), "TRIAL");
+    await signIn(context, baseURL, mine.token);
+    await page.goto("/settings/billing");
+
+    await page.getByTestId("addon-request-GPS").click();
+    await page.getByTestId("request-name").fill("Aziz Karimov");
+    await page.getByTestId("request-phone").fill("+998 90 123 45 67");
+    await page.getByTestId("request-submit").click();
+
+    await expect(page.getByTestId("addon-state-GPS")).toHaveAttribute("data-state", "REQUESTED");
+    await expect(page.getByTestId("addon-request-GPS")).toHaveCount(0);
+
+    const lead = await prisma.addOnLead.findFirstOrThrow({ where: { companyId: mine.companyId } });
+    expect(lead).toMatchObject({ kind: "ADDON", addOnCode: "GPS", requestedById: mine.userId, status: "NEW" });
+
+    const again = await postJson(page, "/api/billing/request", {
+      kind: "ADDON",
+      code: "GPS",
+      contactName: "Aziz Karimov",
+      contactPhone: "+998 90 123 45 67",
+    });
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe("ALREADY_REQUESTED");
+  });
+
+  test("buying a plan and switching add-ons works only where the server allows the stub", async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const mine = await seedCompany(randomBytes(4).toString("hex"), "TRIAL");
+    await signIn(context, baseURL, mine.token);
+    await page.goto("/settings/billing");
+
+===== src\server\fuel\prisma-repos.ts =====
+import { Prisma, type FuelLog, type PrismaClient } from "@prisma/client";
+import { notFound } from "@/server/domain/http";
+import { ACTIVE_ASSIGNMENT_STATUSES, type FuelEntry, type FuelRepo } from "./ports";
+
+const DEFAULT_ANOMALY_PERCENT = 20;
+const LIST_LIMIT = 500;
+
+function toEntry(row: FuelLog): FuelEntry {
+  return {
+    id: row.id,
+    vehicleId: row.vehicleId,
+    driverId: row.driverId,
+    orderId: row.orderId,
+    litersCenti: row.liters.mul(100).toNumber(),
+    totalMinor: row.totalMinor,
+    currency: row.currency,
+    odometerKm: row.odometerKm,
+    station: row.station,
+    fullTank: row.fullTank,
+    filledAt: row.filledAt,
+    createdAt: row.createdAt,
+  };
+}
+
+export function createPrismaFuelRepo(db: PrismaClient): FuelRepo {
+  return {
+    async listByVehicle(companyId, vehicleId) {
+      const rows = await db.fuelLog.findMany({
+        where: { companyId, vehicleId },
+        orderBy: [{ filledAt: "desc" }, { createdAt: "desc" }],
+        take: LIST_LIMIT,
+      });
+      return rows.map(toEntry);
+    },
+
+    async create(companyId, input) {
+      return db.$transaction(async (tx) => {
+        const vehicle = await tx.vehicle.findFirst({
+          where: { id: input.vehicleId, companyId },
+          select: { id: true },
+        });
+        if (vehicle === null) throw notFound();
+
+        const expense = await tx.expense.create({
+          data: {
+            companyId,
+            category: "FUEL",
+            amountMinor: input.totalMinor,
+            currency: input.currency,
+            incurredAt: input.filledAt,
+            description: input.station,
+            vehicleId: input.vehicleId,
+            driverId: input.driverId,
+            orderId: input.orderId,
+          },
+        });
+        const { litersCenti, ...fields } = input;
+        const row = await tx.fuelLog.create({
+          data: {
+            ...fields,
+            companyId,
+            liters: new Prisma.Decimal(litersCenti).div(100),
+            expenseId: expense.id,
+          },
+        });
+        if (input.odometerKm !== null) {
+          await tx.vehicle.updateMany({
+            where: { id: input.vehicleId, companyId, odometerKm: { lt: input.odometerKm } },
+            data: { odometerKm: input.odometerKm },
+          });
+        }
+        return toEntry(row);
+      });
+    },
+
+    async delete(companyId, vehicleId, id) {
+      return db.$transaction(async (tx) => {
+        const row = await tx.fuelLog.findFirst({
+          where: { id, companyId, vehicleId },
+          select: { expenseId: true },
+        });
+        if (row === null) return false;
+        const { count } = await tx.fuelLog.deleteMany({ where: { id, companyId } });
+        if (count === 0) return false;
+        if (row.expenseId !== null) {
+          await tx.expense.deleteMany({ where: { id: row.expenseId, companyId } });
+        }
+        return true;
+      });
+    },
+
+    async activeAssignments(companyId, driverId) {
+      const orders = await db.order.findMany({
+        where: {
+          companyId,
+          driverId,
+          vehicleId: { not: null },
+          status: { in: [...ACTIVE_ASSIGNMENT_STATUSES] },
+        },
+        select: { id: true, vehicleId: true },
+        orderBy: { plannedPickupAt: "asc" },
+      });
+      return orders.flatMap((order) =>
+        order.vehicleId === null ? [] : [{ vehicleId: order.vehicleId, orderId: order.id }],
+      );
+    },
+
+    async anomalyPercent(companyId) {
+      const company = await db.company.findUnique({
+        where: { id: companyId },
+        select: { fuelAnomalyPercent: true },
+      });
+      return company?.fuelAnomalyPercent ?? DEFAULT_ANOMALY_PERCENT;
+    },
+
+    async setAnomalyPercent(companyId, percent) {
+      await db.company.update({ where: { id: companyId }, data: { fuelAnomalyPercent: percent } });
+    },
+  };
+}
+
+===== src\server\maintenance\prisma-repos.ts =====
+import type { MaintenanceRecord, PrismaClient } from "@prisma/client";
+import { notFound } from "@/server/domain/http";
+import type { MaintenanceEntry, MaintenanceRepo } from "./ports";
+
+function toEntry(row: MaintenanceRecord): MaintenanceEntry {
+  return {
+    id: row.id,
+    vehicleId: row.vehicleId,
+    type: row.type,
+    description: row.description,
+    performedAt: row.performedAt,
+    odometerKm: row.odometerKm,
+    costMinor: row.costMinor,
+    currency: row.currency,
+    vendor: row.vendor,
+    nextDueAt: row.nextDueAt,
+    nextDueOdometerKm: row.nextDueOdometerKm,
+    createdAt: row.createdAt,
+  };
+}
+
+export function createPrismaMaintenanceRepo(db: PrismaClient): MaintenanceRepo {
+  return {
+    async listByVehicle(companyId, vehicleId) {
+      const rows = await db.maintenanceRecord.findMany({
+        where: { companyId, vehicleId },
+        orderBy: [{ performedAt: "desc" }, { createdAt: "desc" }],
+      });
+      return rows.map(toEntry);
+    },
+
+    async create(companyId, input) {
+      const { expenseCategory, ...fields } = input;
+      return db.$transaction(async (tx) => {
+        const vehicle = await tx.vehicle.findFirst({
+          where: { id: input.vehicleId, companyId },
+          select: { id: true },
+        });
+        if (vehicle === null) throw notFound();
+
+        let expenseId: string | null = null;
+        if (expenseCategory !== null) {
+          const expense = await tx.expense.create({
+            data: {
+              companyId,
+              category: expenseCategory,
+              amountMinor: input.costMinor,
+              currency: input.currency,
+              incurredAt: input.performedAt,
+              description: input.description ?? input.vendor,
+              vehicleId: input.vehicleId,
+            },
+          });
+          expenseId = expense.id;
+        }
+        const row = await tx.maintenanceRecord.create({ data: { ...fields, companyId, expenseId } });
+        if (input.odometerKm !== null) {
+          await tx.vehicle.updateMany({
+            where: { id: input.vehicleId, companyId, odometerKm: { lt: input.odometerKm } },
+            data: { odometerKm: input.odometerKm },
+          });
+        }
+        return toEntry(row);
+      });
+    },
+
+    async clearNextDue(companyId, vehicleId, id) {
+      const { count } = await db.maintenanceRecord.updateMany({
+        where: { id, companyId, vehicleId },
+        data: { nextDueAt: null, nextDueOdometerKm: null },
+      });
+      return count > 0;
+    },
+
+    async delete(companyId, vehicleId, id) {
+      return db.$transaction(async (tx) => {
+        const row = await tx.maintenanceRecord.findFirst({
+          where: { id, companyId, vehicleId },
+          select: { expenseId: true },
+        });
+        if (row === null) return false;
+        const { count } = await tx.maintenanceRecord.deleteMany({ where: { id, companyId } });
+        if (count === 0) return false;
+        if (row.expenseId !== null) {
+          await tx.expense.deleteMany({ where: { id: row.expenseId, companyId } });
+        }
+        return true;
+      });
+    },
+  };
+}

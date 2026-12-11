@@ -161,7 +161,7 @@ export function PlanUsageBar({
       {blocked ? (
         <p role="status" data-testid="plan-limit-notice" className="mt-3 text-sm">
           {expired ? messages["plan.expired"] : fillTemplate(messages["plan.limit.text"], { plan: planName, max })}{" "}
-          <Link href="/#plans" className="font-semibold underline underline-offset-2">
+          <Link href="/settings/billing" className="font-semibold underline underline-offset-2">
             {messages["plan.upgrade"]}
           </Link>
         </p>

@@ -27,6 +27,7 @@ export const PROTECTED_PREFIXES: readonly string[] = [
   "/notifications",
   "/onboarding",
   "/settings",
+  "/settings/billing",
   "/superadmin",
 ];
 

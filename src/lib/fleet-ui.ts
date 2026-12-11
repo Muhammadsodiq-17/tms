@@ -36,3 +36,48 @@ export function chartBars(
     anomaly: item.anomaly,
   }));
 }
+export interface PointRow {
+  key: string;
+  name: string;
+  lat: string;
+  lng: string;
+}
+
+/** Accepts "41.311" or "41,311". Null when it is not a coordinate within ±limit. */
+export function parseCoordinate(text: string, limit: number): number | null {
+  const normalized = text.trim().replace(",", ".");
+  if (!/^-?\d{1,3}(?:\.\d+)?$/.test(normalized)) return null;
+  const value = Number(normalized);
+  return Math.abs(value) <= limit ? value : null;
+}
+
+interface RequestPoint {
+  id: string;
+  lat: number;
+  lng: number;
+}
+
+export type RouteRequest =
+  | { ok: true; body: { start: RequestPoint; stops: RequestPoint[] } }
+  | { ok: false; code: "INVALID_POINT" | "NO_STOPS" };
+
+function toPoint(row: PointRow): RequestPoint | null {
+  const lat = parseCoordinate(row.lat, 90);
+  const lng = parseCoordinate(row.lng, 180);
+  return lat === null || lng === null ? null : { id: row.key, lat, lng };
+}
+
+/** Completely empty stop rows are ignored. Ids are the row keys, so two stops may share a name. */
+export function buildRouteRequest(start: PointRow, stops: readonly PointRow[]): RouteRequest {
+  const origin = toPoint(start);
+  if (origin === null) return { ok: false, code: "INVALID_POINT" };
+  const points: RequestPoint[] = [];
+  for (const row of stops) {
+    if (`${row.name}${row.lat}${row.lng}`.trim() === "") continue;
+    const point = toPoint(row);
+    if (point === null) return { ok: false, code: "INVALID_POINT" };
+    points.push(point);
+  }
+  if (points.length === 0) return { ok: false, code: "NO_STOPS" };
+  return { ok: true, body: { start: origin, stops: points } };
+}

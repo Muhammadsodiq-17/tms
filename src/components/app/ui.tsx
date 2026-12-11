@@ -176,3 +176,14 @@ export function CardList({ children }: { children: ReactNode }) {
 
 export const CARD_CLASS = "flex flex-col gap-3 rounded-2xl border border-line bg-surface p-5";
 export const SELECT_CLASS = FIELD_CLASS;
+export function UpgradeNotice({ messages, text }: { messages: Messages; text: string }) {
+  return (
+    <section data-testid="upgrade-notice" className="rounded-2xl border border-line bg-surface p-8 text-center">
+      <h2 className="text-xl font-semibold">{messages["addon.title"]}</h2>
+      <p className="mt-2 text-sm text-muted">{text}</p>
+      <Link href="/settings/billing" className="mt-4 inline-block text-sm font-semibold underline underline-offset-2">
+        {messages["plan.upgrade"]}
+      </Link>
+    </section>
+  );
+}

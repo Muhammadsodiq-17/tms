@@ -4,21 +4,21 @@ import { handleDeleteExpense, handleGetExpense, handleUpdateExpense } from "@/se
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-interface Context {
+interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
-export async function GET(request: Request, context: Context): Promise<Response> {
+export async function GET(request: Request, context: RouteContext): Promise<Response> {
   const { id } = await context.params;
   return handleGetExpense(request, getExpensesDeps(), id);
 }
 
-export async function PATCH(request: Request, context: Context): Promise<Response> {
+export async function PATCH(request: Request, context: RouteContext): Promise<Response> {
   const { id } = await context.params;
   return handleUpdateExpense(request, getExpensesDeps(), id);
 }
 
-export async function DELETE(request: Request, context: Context): Promise<Response> {
+export async function DELETE(request: Request, context: RouteContext): Promise<Response> {
   const { id } = await context.params;
   return handleDeleteExpense(request, getExpensesDeps(), id);
 }

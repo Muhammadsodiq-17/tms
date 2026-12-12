@@ -1,16 +1,17 @@
-import type { PermissionArea } from "@prisma/client";
+import type { PermissionArea, Role } from "@prisma/client";
 import type { Feature } from "@/server/plans/ports";
 import type { AreaGrants } from "@/server/permissions/engine";
 
-export type CompanyTab = "profile" | "company" | "team" | "plan" | "settings";
+export type CompanyTab = "profile" | "company" | "team" | "plan" | "settings" | "permissions";
 export type SettingId = "cargoRules" | "documentControl" | "gps" | "currency" | "notifications";
 
-const TABS: ReadonlyArray<{ id: CompanyTab; href: string; area?: PermissionArea }> = [
+const TABS: ReadonlyArray<{ id: CompanyTab; href: string; area?: PermissionArea; ownerOnly?: boolean }> = [
   { id: "profile", href: "/company?tab=profile" },
   { id: "company", href: "/company?tab=company", area: "SETTINGS" },
   { id: "team", href: "/company/team", area: "USERS" },
   { id: "plan", href: "/settings/billing", area: "SETTINGS" },
   { id: "settings", href: "/company?tab=settings" },
+  { id: "permissions", href: "/company?tab=permissions", ownerOnly: true },
 ];
 
 const SETTINGS: ReadonlyArray<{ id: SettingId; href: string; area?: PermissionArea; feature?: Feature }> = [
@@ -24,5 +25,7 @@ const SETTINGS: ReadonlyArray<{ id: SettingId; href: string; area?: PermissionAr
 const allowed = (grants: AreaGrants, area: PermissionArea | undefined): boolean =>
   area === undefined || (grants[area]?.includes("VIEW") ?? false);
 
-export const visibleTabs = (grants: AreaGrants) => TABS.filter((tab) => allowed(grants, tab.area));
+/** The permissions tab is for the OWNER only; without a role it stays hidden. */
+export const visibleTabs = (grants: AreaGrants, role?: Role) =>
+  TABS.filter((tab) => (tab.ownerOnly !== true || role === "OWNER") && allowed(grants, tab.area));
 export const visibleSettings = (grants: AreaGrants) => SETTINGS.filter((item) => allowed(grants, item.area));

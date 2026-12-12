@@ -1,0 +1,1216 @@
+﻿
+
+===== prisma\seed.ts =====
+import { NotificationChannel, PrismaClient } from "@prisma/client";
+import { ADD_ONS, PLANS } from "../src/lib/catalog";
+import {
+  CARGO_CATEGORIES,
+  DEFAULT_DOCUMENT_POLICY,
+  DEFAULT_NOTIFICATION_CHANNELS,
+  DEMO_COMPANY,
+  DEMO_COMPANY_ID,
+  DEMO_EXCHANGE_RATES,
+  DEMO_USERS,
+  VEHICLE_KINDS,
+  buildDefaultCargoRules,
+  buildDefaultPermissionRows,
+} from "../src/lib/defaults";
+import { parseRate } from "../src/lib/money";
+
+const prisma = new PrismaClient();
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function requireId(ids: ReadonlyMap<string, string>, code: string): string {
+  const id = ids.get(code);
+  if (id === undefined) {
+    throw new Error(`Seed error: missing id for code ${code}`);
+  }
+  return id;
+}
+
+async function seedCatalog(): Promise<{ trialPlanId: string; trialDays: number }> {
+  let trialPlanId: string | null = null;
+  let trialDays = 0;
+
+  // Insert-only (update: {}) so re-running the seed never overwrites prices edited later.
+  for (const plan of PLANS) {
+    const row = await prisma.plan.upsert({
+      where: { code: plan.code },
+      update: {},
+      create: plan,
+    });
+    if (plan.code === "TRIAL") {
+      trialPlanId = row.id;
+      trialDays = plan.trialDays;
+    }
+  }
+
+  for (const addOn of ADD_ONS) {
+    await prisma.addOn.upsert({
+      where: { code: addOn.code },
+      update: {},
+      create: addOn,
+    });
+  }
+
+  if (trialPlanId === null) {
+    throw new Error("Seed error: the TRIAL plan is missing from the catalogue");
+  }
+  return { trialPlanId, trialDays };
+}
+
+async function seedDemoCompany(trial: { trialPlanId: string; trialDays: number }): Promise<void> {
+  const companyId = DEMO_COMPANY_ID;
+
+  await prisma.company.upsert({
+    where: { id: companyId },
+    update: {},
+    create: {
+      id: companyId,
+      name: DEMO_COMPANY.name,
+      legalName: DEMO_COMPANY.legalName,
+      city: DEMO_COMPANY.city,
+      address: DEMO_COMPANY.address,
+      baseCurrency: "UZS",
+      defaultLocale: "UZ",
+      timezone: "Asia/Tashkent",
+    },
+  });
+
+  // Users (passwordHash stays null: credentials are issued by the auth part).
+  const userIds = new Map<string, string>();
+  for (const demo of DEMO_USERS) {
+    const user = await prisma.user.upsert({
+      where: { phone: demo.phone },
+      update: {},
+      create: {
+        companyId: demo.companyScoped ? companyId : null,
+        role: demo.role,
+        status: "ACTIVE",
+        fullName: demo.fullName,
+        phone: demo.phone,
+        email: demo.email,
+        locale: "UZ",
+      },
+    });
+    userIds.set(demo.key, user.id);
+
+    if (demo.driverProfile) {
+      await prisma.driver.upsert({
+        where: { companyId_phone: { companyId, phone: demo.phone } },
+        update: {},
+        create: {
+          companyId,
+          userId: user.id,
+          fullName: demo.fullName,
+          phone: demo.phone,
+        },
+      });
+    }
+  }
+
+  // Permission matrix (never overwrites rows an owner already customised).
+  const permissions = await prisma.rolePermission.createMany({
+    data: buildDefaultPermissionRows(companyId),
+    skipDuplicates: true,
+  });
+
+  // Vehicle kinds
+  const kindIds = new Map<string, string>();
+  for (const kind of VEHICLE_KINDS) {
+    const row = await prisma.vehicleKind.upsert({
+      where: { companyId_code: { companyId, code: kind.code } },
+      update: {},
+      create: {
+        companyId,
+        code: kind.code,
+        name: kind.name,
+        nameRu: kind.nameRu,
+        nameEn: kind.nameEn,
+        sortOrder: kind.sortOrder,
+      },
+    });
+    kindIds.set(kind.code, row.id);
+  }
+
+  // Cargo categories
+  const categoryIds = new Map<string, string>();
+  for (const category of CARGO_CATEGORIES) {
+    const row = await prisma.cargoCategory.upsert({
+      where: { companyId_code: { companyId, code: category.code } },
+      update: {},
+      create: {
+        companyId,
+        code: category.code,
+        name: category.name,
+        nameRu: category.nameRu,
+        nameEn: category.nameEn,
+        isUnrestricted: category.isUnrestricted,
+        sortOrder: category.sortOrder,
+      },
+    });
+    categoryIds.set(category.code, row.id);
+  }
+
+  // Cargo / vehicle compatibility rules
+  const rules = await prisma.cargoVehicleRule.createMany({
+    data: buildDefaultCargoRules().map((rule) => ({
+      companyId,
+      cargoCategoryId: requireId(categoryIds, rule.categoryCode),
+      vehicleKindId: requireId(kindIds, rule.kindCode),
+      allowed: rule.allowed,
+    })),
+    skipDuplicates: true,
+  });
+
+  // Document policy
+  await prisma.documentPolicy.upsert({
+    where: { companyId },
+    update: {},
+    create: {
+      companyId,
+      mode: DEFAULT_DOCUMENT_POLICY.mode,
+      warnDaysBeforeExpiry: DEFAULT_DOCUMENT_POLICY.warnDaysBeforeExpiry,
+      requiredTypes: [...DEFAULT_DOCUMENT_POLICY.requiredTypes],
+    },
+  });
+
+  // Onboarding
+  await prisma.onboardingProgress.upsert({
+    where: { companyId },
+    update: {},
+    create: { companyId, completedSteps: [], currentStep: "company_profile" },
+  });
+
+  // Subscription: free trial
+  const now = new Date();
+  const trialEnd = new Date(now.getTime() + trial.trialDays * DAY_MS);
+  await prisma.subscription.upsert({
+    where: { companyId },
+    update: {},
+    create: {
+      companyId,
+      planId: trial.trialPlanId,
+      status: "TRIAL",
+      trialEndsAt: trialEnd,
+      currentPeriodStart: now,
+      currentPeriodEnd: trialEnd,
+    },
+  });
+
+  // Notification preferences
+  const preferenceRows = [...userIds.entries()]
+    .filter(([key]) => key !== "superadmin")
+    .flatMap(([, userId]) =>
+      Object.values(NotificationChannel).map((channel) => ({
+        companyId,
+        userId,
+        channel,
+        enabled: DEFAULT_NOTIFICATION_CHANNELS[channel],
+      })),
+    );
+  const preferences = await prisma.notificationPreference.createMany({
+    data: preferenceRows,
+    skipDuplicates: true,
+  });
+
+  // Exchange rates + history (only when the rate does not exist yet)
+  const ownerId = requireId(userIds, "owner");
+  let ratesCreated = 0;
+  for (const entry of DEMO_EXCHANGE_RATES) {
+    const existing = await prisma.exchangeRate.findUnique({
+      where: { companyId_currency: { companyId, currency: entry.currency } },
+    });
+    if (existing !== null) continue;
+
+    const rateScaled = parseRate(entry.rate);
+    await prisma.exchangeRate.create({
+      data: { companyId, currency: entry.currency, rateScaled, updatedById: ownerId },
+    });
+    await prisma.exchangeRateHistory.create({
+      data: {
+        companyId,
+        currency: entry.currency,
+        oldRateScaled: null,
+        newRateScaled: rateScaled,
+        reason: "seed",
+        changedById: ownerId,
+      },
+    });
+    ratesCreated += 1;
+  }
+
+  console.log(
+    [
+      `Seeded company ${DEMO_COMPANY.name} (${companyId})`,
+      `  users: ${DEMO_USERS.length} (existing rows are kept)`,
+      `  permission rows created: ${permissions.count}`,
+      `  cargo rules created: ${rules.count}`,
+      `  notification preferences created: ${preferences.count}`,
+      `  exchange rates created: ${ratesCreated}`,
+    ].join("\n"),
+  );
+}
+
+async function main(): Promise<void> {
+  const trial = await seedCatalog();
+  await seedDemoCompany(trial);
+}
+
+main()
+  .catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });
+
+===== src\lib\catalog.ts =====
+import type { AddOnCode, Currency } from "@prisma/client";
+
+export const PLAN_CODES = ["TRIAL", "STARTER", "BUSINESS", "ENTERPRISE"] as const;
+export type PlanCode = (typeof PLAN_CODES)[number];
+
+export interface PlanSeed {
+  code: PlanCode;
+  name: string;
+  maxVehicles: number;
+  maxUsers: number | null;
+  trialDays: number;
+  monthlyPriceMinor: bigint;
+  currency: Currency;
+  includesGps: boolean;
+  includesRouting: boolean;
+  includesAnalytics: boolean;
+  includesInventory: boolean;
+  includesApiAccess: boolean;
+  includesTelegram: boolean;
+  includesSms: boolean;
+  sortOrder: number;
+}
+
+export interface AddOnSeed {
+  code: AddOnCode;
+  name: string;
+  monthlyPriceMinor: bigint;
+  currency: Currency;
+}
+
+// Prices are development placeholders in UZS minor units (tiyin). Set real prices before launch.
+export const PLANS: readonly PlanSeed[] = [
+  {
+    code: "TRIAL",
+    name: "Sinov",
+    maxVehicles: 3,
+    maxUsers: 3,
+    trialDays: 14,
+    monthlyPriceMinor: 0n,
+    currency: "UZS",
+    includesGps: false,
+    includesRouting: false,
+    includesAnalytics: false,
+    includesInventory: false,
+    includesApiAccess: false,
+    includesTelegram: true,
+    includesSms: false,
+    sortOrder: 0,
+  },
+  {
+    code: "STARTER",
+    name: "Boshlang'ich",
+    maxVehicles: 10,
+    maxUsers: 10,
+    trialDays: 0,
+    monthlyPriceMinor: 29_000_000n,
+    currency: "UZS",
+    includesGps: false,
+    includesRouting: false,
+    includesAnalytics: false,
+    includesInventory: false,
+    includesApiAccess: false,
+    includesTelegram: true,
+    includesSms: false,
+    sortOrder: 1,
+  },
+  {
+    code: "BUSINESS",
+    name: "Biznes",
+    maxVehicles: 50,
+    maxUsers: 40,
+    trialDays: 0,
+    monthlyPriceMinor: 79_000_000n,
+    currency: "UZS",
+    includesGps: false,
+    includesRouting: false,
+    includesAnalytics: false,
+    includesInventory: true,
+    includesApiAccess: false,
+    includesTelegram: true,
+    includesSms: true,
+    sortOrder: 2,
+  },
+  {
+    code: "ENTERPRISE",
+    name: "Korxona",
+    maxVehicles: 500,
+    maxUsers: null,
+    trialDays: 0,
+    monthlyPriceMinor: 199_000_000n,
+    currency: "UZS",
+    includesGps: true,
+    includesRouting: true,
+    includesAnalytics: true,
+    includesInventory: true,
+    includesApiAccess: true,
+    includesTelegram: true,
+    includesSms: true,
+    sortOrder: 3,
+  },
+];
+
+export const ADD_ONS: readonly AddOnSeed[] = [
+  { code: "GPS", name: "GPS kuzatuv", monthlyPriceMinor: 15_000_000n, currency: "UZS" },
+  { code: "ROUTING", name: "Marshrutlash", monthlyPriceMinor: 12_000_000n, currency: "UZS" },
+  { code: "ANALYTICS", name: "Tahlil", monthlyPriceMinor: 20_000_000n, currency: "UZS" },
+  { code: "INVENTORY", name: "Ombor", monthlyPriceMinor: 10_000_000n, currency: "UZS" },
+  { code: "API_ACCESS", name: "API ulanish", monthlyPriceMinor: 25_000_000n, currency: "UZS" },
+];
+
+===== src\server\plans\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { hasFeature as hasFeatureWith } from "./entitlements";
+import type { EntitlementDeps, Feature } from "./ports";
+import { createPrismaEntitlementRepo } from "./prisma-repos";
+
+let cached: EntitlementDeps | undefined;
+
+/** Composition root of the plans module. Nothing touches the database until the first call. */
+export function getEntitlementDeps(): EntitlementDeps {
+  if (cached !== undefined) return cached;
+  cached = {
+    entitlements: createPrismaEntitlementRepo(prisma),
+    now: () => new Date(),
+  };
+  return cached;
+}
+
+/** The gate every gated module calls: `hasFeature(companyId, "gps")`. companyId comes from the session or a verified key. */
+export function hasFeature(companyId: string, feature: Feature): Promise<boolean> {
+  return hasFeatureWith(getEntitlementDeps(), companyId, feature);
+}
+
+===== e2e\helpers\services.ts =====
+import { connect } from "node:net";
+
+const CONNECT_TIMEOUT_MS = 1000;
+
+/** Host and port of a connection URL; null when the value is missing or not a valid URL. */
+export function hostAndPort(value: string | undefined, defaultPort: number): { host: string; port: number } | null {
+  if (value === undefined || value.trim() === "") return null;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    const port = url.port === "" ? defaultPort : Number(url.port);
+    if (host === "" || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { host, port };
+  } catch {
+    return null;
+  }
+}
+
+/** Plain TCP connect, so no client library prints connection errors. */
+export function canConnect(target: { host: string; port: number } | null): Promise<boolean> {
+  if (target === null) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const socket = connect({ host: target.host, port: target.port });
+    let settled = false;
+    const finish = (reachable: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(reachable);
+    };
+    const timer = setTimeout(() => finish(false), CONNECT_TIMEOUT_MS);
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
+}
+
+export async function servicesReachable(): Promise<boolean> {
+  const [postgres, redis] = await Promise.all([
+    canConnect(hostAndPort(process.env.DATABASE_URL, 5432)),
+    canConnect(hostAndPort(process.env.REDIS_URL, 6379)),
+  ]);
+  return postgres && redis;
+}
+
+===== src\app\(app)\vehicles\page.tsx =====
+import Link from "next/link";
+import { ArchiveButton } from "@/components/app/archive-button";
+import { FormPanel } from "@/components/app/form-panel";
+import {
+  Badge,
+  CARD_CLASS,
+  CardList,
+  EmptyState,
+  FilterBar,
+  ForbiddenNotice,
+  NoResults,
+  PageHeader,
+  PlanUsageBar,
+  SELECT_CLASS,
+} from "@/components/app/ui";
+import { vehicleFields, vehicleInitial } from "@/lib/app-fields";
+import { buildListHref, emptyValues, expiryBadge, localizedName, pickErrorMessages } from "@/lib/app-ui";
+import { appMessages } from "@/lib/i18n/app-messages";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+import { formatPlate } from "@/lib/plate";
+import { canDo, requirePageAccess } from "@/server/domain/page-context";
+import { kindIdFromParams, listQueryFromParams, type PageParams } from "@/server/domain/params";
+import { getPlanUsage } from "@/server/plans/limits";
+import { listVehicles } from "@/server/vehicles/service";
+
+export default async function VehiclesPage({ searchParams }: { searchParams: Promise<PageParams> }) {
+  const access = await requirePageAccess("VEHICLES", "VIEW");
+  const m = appMessages[access.locale];
+  if (!access.allowed) return <ForbiddenNotice messages={m} />;
+
+  const { ctx } = access;
+  const params = await searchParams;
+  const query = { ...listQueryFromParams(params), kindId: kindIdFromParams(params) };
+  const [page, allKinds, canEdit, usage] = await Promise.all([
+    listVehicles(ctx.deps, ctx.companyId, query),
+    ctx.deps.vehicleKinds.list(ctx.companyId, "all"),
+    canDo(ctx, "VEHICLES", "EDIT"),
+    getPlanUsage(ctx.deps.plans, ctx.companyId, ctx.deps.now()).catch(() => null),
+  ]);
+
+  const activeKinds = allKinds.filter((kind) => kind.isActive);
+  const fields = vehicleFields(m, ctx.locale, activeKinds);
+  const errors = pickErrorMessages(m);
+  const labels = { save: m["common.save"], saving: m["common.saving"], cancel: m["common.cancel"] };
+  const filtered = query.q !== null || query.status !== "active" || query.kindId !== null;
+  const canAdd = canEdit && activeKinds.length > 0 && usage?.status !== "EXPIRED" && (usage === null || usage.vehicles.used < usage.vehicles.max);
+  const firstKind = activeKinds[0];
+  const addInitial = { ...emptyValues(fields), kindId: firstKind?.id ?? "" };
+
+  const addPanel = canAdd ? (
+    <FormPanel
+      buttonLabel={m["vehicles.add"]}
+      variant="primary"
+      endpoint="/api/vehicles"
+      method="POST"
+      fields={fields}
+      initial={addInitial}
+      errors={errors}
+      labels={labels}
+      testId="add-vehicle"
+    />
+  ) : null;
+
+  const usageBar =
+    usage === null ? null : (
+      <PlanUsageBar
+        messages={m}
+        used={usage.vehicles.used}
+        max={usage.vehicles.max}
+        status={usage.status}
+        planName={usage.plan.name}
+        trialEndsAt={usage.trialEndsAt === null ? null : usage.trialEndsAt.toISOString().slice(0, 10)}
+      />
+    );
+
+  if (page.total === 0 && !filtered) {
+    return (
+      <>
+        {usageBar}
+        <EmptyState title={m["vehicles.empty.title"]} text={activeKinds.length === 0 ? m["vehicles.noKinds"] : m["vehicles.empty.text"]}>
+          {addPanel}
+        </EmptyState>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader title={m["vehicles.title"]} total={page.total} messages={m} action={addPanel} />
+      {usageBar}
+      <FilterBar action="/vehicles" q={query.q} status={query.status} placeholder={m["vehicles.search.placeholder"]} messages={m}>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["vehicles.filter.kind"]}</span>
+          <select name="kindId" defaultValue={query.kindId ?? ""} data-testid="filter-kind" className={SELECT_CLASS}>
+            <option value="">{m["vehicles.filter.allKinds"]}</option>
+            {allKinds.map((kind) => (
+              <option key={kind.id} value={kind.id}>
+                {localizedName(kind, ctx.locale)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </FilterBar>
+      {page.items.length === 0 ? (
+        <NoResults messages={m} resetHref={buildListHref("/vehicles", {})} />
+      ) : (
+        <CardList>
+          {page.items.map(({ vehicle, expiry }) => {
+            const badge = expiryBadge(m, expiry);
+            return (
+              <li key={vehicle.id} data-testid="vehicle-card" className={CARD_CLASS}>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-2xl font-bold tracking-wide" data-testid="vehicle-plate">
+                      <Link href={`/vehicles/${vehicle.id}`} className="underline-offset-4 hover:underline">{formatPlate(vehicle.plate)}</Link>
+                    </p>
+                    <p className="text-sm text-muted">{localizedName(vehicle.kind, ctx.locale)}</p>
+                  </div>
+                  {vehicle.isActive ? null : <Badge tone="muted">{m["common.status.archived"]}</Badge>}
+                </div>
+                <p className="text-sm">
+                  {[vehicle.make, vehicle.model, vehicle.year === null ? null : String(vehicle.year)]
+                    .filter((part): part is string => part !== null)
+                    .join(" ")}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Badge tone="muted">{fillTemplate(m["vehicles.capacity"], { kg: vehicle.capacityKg })}</Badge>
+                  {vehicle.gpsDeviceId === null ? null : <Badge tone="muted">GPS · {vehicle.gpsDeviceId}</Badge>}
+                  {badge === null ? null : (
+                    <Badge tone={badge.tone} testId="expiry-badge">
+                      {badge.text}
+                    </Badge>
+                  )}
+                </div>
+                {canEdit ? (
+                  <div className="flex flex-wrap items-start gap-4">
+                    <FormPanel
+                      buttonLabel={m["common.edit"]}
+                      variant="link"
+                      endpoint={`/api/vehicles/${vehicle.id}`}
+                      method="PATCH"
+                      fields={fields}
+                      initial={vehicleInitial(vehicle)}
+                      errors={errors}
+                      labels={labels}
+                      testId={`edit-vehicle-${vehicle.id}`}
+                    />
+                    <ArchiveButton
+                      endpoint={`/api/vehicles/${vehicle.id}`}
+                      isActive={vehicle.isActive}
+                      archiveLabel={m["common.archive"]}
+                      restoreLabel={m["common.restore"]}
+                      errors={errors}
+                      testId={`vehicle-${vehicle.id}`}
+                    />
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </CardList>
+      )}
+    </>
+  );
+}
+
+===== src\app\(app)\vehicles\[id]\page.tsx =====
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ActionButton, PercentForm } from "@/components/app/fleet-actions";
+import { FormPanel } from "@/components/app/form-panel";
+import { Badge, CARD_CLASS, ForbiddenNotice } from "@/components/app/ui";
+import { emptyValues, expiryBadge, localizedName, pickErrorMessages, type FormField, type Tone } from "@/lib/app-ui";
+import { chartBars, formatCenti } from "@/lib/fleet-ui";
+import { appMessages } from "@/lib/i18n/app-messages";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+import { CURRENCIES, formatMoney } from "@/lib/money";
+import { formatPlate } from "@/lib/plate";
+import { getDocumentsDeps } from "@/server/documents/deps";
+import { summarizeExpiry } from "@/server/documents/expiry";
+import { parseDocumentListParams } from "@/server/documents/schema";
+import { listDocuments } from "@/server/documents/service";
+import { isoDay } from "@/server/domain/fields";
+import { canDo, requirePageAccess } from "@/server/domain/page-context";
+import { getFleetDeps } from "@/server/fleet/deps";
+import { listFuel } from "@/server/fuel/service";
+import { listMaintenance } from "@/server/maintenance/service";
+
+const MAINTENANCE_TYPES = ["OIL", "TIRES", "INSPECTION", "REPAIR", "OTHER"] as const;
+const DUE_TONES: Readonly<Record<"overdue" | "soon" | "ok", Tone>> = { overdue: "danger", soon: "warning", ok: "ok" };
+
+export default async function VehiclePage({ params }: { params: Promise<{ id: string }> }) {
+  const access = await requirePageAccess("VEHICLES", "VIEW");
+  const m = appMessages[access.locale];
+  if (!access.allowed) return <ForbiddenNotice messages={m} />;
+
+  const { ctx } = access;
+  const { id } = await params;
+  const vehicle = await ctx.deps.vehicles.findById(ctx.companyId, id);
+  if (vehicle === null) notFound();
+
+  const deps = getFleetDeps();
+  const [canEdit, canDelete, canSettings, canDocuments, canDrivers] = await Promise.all([
+    canDo(ctx, "VEHICLES", "EDIT"),
+    canDo(ctx, "VEHICLES", "DELETE"),
+    canDo(ctx, "SETTINGS", "EDIT"),
+    canDo(ctx, "DOCUMENTS", "VIEW"),
+    canDo(ctx, "DRIVERS", "VIEW"),
+  ]);
+  // listFuel only checks the company and role of the actor; it does not use userId.
+  const actor = { companyId: ctx.companyId, userId: "", role: ctx.role };
+  const [fuel, maintenance, documents, warnDays, drivers] = await Promise.all([
+    listFuel(deps, actor, id),
+    listMaintenance(deps, ctx.companyId, id),
+    canDocuments
+      ? listDocuments(
+          getDocumentsDeps(),
+          { companyId: ctx.companyId, role: ctx.role, driverId: null },
+          parseDocumentListParams(new URLSearchParams({ vehicleId: id, limit: "50" })),
+        )
+      : null,
+    ctx.deps.documents.warnDays(ctx.companyId),
+    canEdit && canDrivers
+      ? ctx.deps.drivers.list(ctx.companyId, { q: null, status: "active", limit: 100, offset: 0 })
+      : null,
+  ]);
+
+  const errors = pickErrorMessages(m);
+  const labels = { save: m["common.save"], saving: m["common.saving"], cancel: m["common.cancel"] };
+  const now = ctx.deps.now();
+  const today = now.toISOString().slice(0, 10);
+  const currencyOptions = CURRENCIES.map((code) => ({ value: code, label: code }));
+
+  const fuelFields: FormField[] = [
+    { name: "filledAt", label: m["fuel.field.filledAt"], kind: "date", required: true },
+    { name: "liters", label: m["fuel.field.liters"], kind: "text", required: true, maxLength: 8 },
+    { name: "total", label: m["fuel.field.total"], kind: "text", required: true, maxLength: 32 },
+    { name: "currency", label: m["fuel.field.currency"], kind: "select", required: true, options: currencyOptions },
+    { name: "odometerKm", label: m["fuel.field.odometer"], kind: "number", nullable: true },
+    { name: "station", label: m["fuel.field.station"], kind: "text", maxLength: 120 },
+    {
+      name: "fullTank",
+      label: m["fuel.field.fullTank"],
+      kind: "select",
+      options: [
+        { value: "true", label: m["fleet.yes"] },
+        { value: "false", label: m["fleet.no"] },
+      ],
+    },
+    ...(drivers === null
+      ? []
+      : [
+          {
+            name: "driverId",
+            label: m["fuel.field.driver"],
+            kind: "select" as const,
+            nullable: true,
+            options: [
+              { value: "", label: m["fleet.none"] },
+              ...drivers.items.map((driver) => ({ value: driver.id, label: driver.fullName })),
+            ],
+          },
+        ]),
+  ];
+
+  const maintenanceFields: FormField[] = [
+    {
+      name: "type",
+      label: m["maintenance.field.type"],
+      kind: "select",
+      required: true,
+      options: MAINTENANCE_TYPES.map((type) => ({ value: type, label: m[`maintenance.type.${type}`] })),
+    },
+    { name: "performedAt", label: m["maintenance.field.performedAt"], kind: "date", required: true },
+    { name: "odometerKm", label: m["maintenance.field.odometer"], kind: "number", nullable: true },
+    { name: "vendor", label: m["maintenance.field.vendor"], kind: "text", maxLength: 120 },
+    { name: "cost", label: m["maintenance.field.cost"], kind: "text", maxLength: 32 },
+    { name: "currency", label: m["maintenance.field.currency"], kind: "select", required: true, options: currencyOptions },
+    { name: "nextDueAt", label: m["maintenance.field.nextDueAt"], kind: "date" },
+    { name: "nextDueOdometerKm", label: m["maintenance.field.nextDueKm"], kind: "number", nullable: true },
+    { name: "description", label: m["maintenance.field.description"], kind: "textarea", maxLength: 1000 },
+  ];
+
+  const bars = chartBars(fuel.intervals);
+
+  return (
+    <>
+      <div>
+        <Link href="/vehicles" className="text-sm text-muted underline underline-offset-2">
+          {m["common.back"]}
+        </Link>
+        <h1 className="text-2xl font-bold tracking-wide" data-testid="vehicle-title">
+          {formatPlate(vehicle.plate)}
+        </h1>
+        <p className="text-sm text-muted">
+          {[localizedName(vehicle.kind, ctx.locale), vehicle.make, vehicle.model]
+            .filter((part): part is string => part !== null)
+            .join(" · ")}
+          {" · "}
+          {fillTemplate(m["fuel.km"], { km: vehicle.odometerKm })}
+        </p>
+      </div>
+
+      {documents === null ? null : (
+        <section data-testid="vehicle-documents" className={CARD_CLASS}>
+          <h2 className="text-lg font-semibold">{m["vehicle.documents.title"]}</h2>
+          {documents.items.length === 0 ? (
+            <p className="text-sm text-muted">{m["vehicle.documents.empty"]}</p>
+          ) : (
+            <ul className="space-y-2">
+              {documents.items.map(({ record }) => {
+                const badge = expiryBadge(m, summarizeExpiry(record.expiresAt, now, warnDays));
+                return (
+                  <li key={record.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <span>{record.title}</span>
+                    {badge === null ? null : <Badge tone={badge.tone}>{badge.text}</Badge>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <Link href="/documents" className="text-sm font-semibold underline underline-offset-2">
+            {m["vehicle.documents.all"]}
+          </Link>
+        </section>
+      )}
+
+      <section data-testid="fuel-chart" className={CARD_CLASS}>
+        <h2 className="text-lg font-semibold">{m["fuel.chart.title"]}</h2>
+        {bars.length === 0 ? (
+          <p className="text-sm text-muted">{m["fuel.chart.empty"]}</p>
+        ) : (
+          <>
+            <ul className="flex h-44 items-stretch gap-2">
+              {bars.map((bar) => (
+                <li key={bar.id} data-testid="fuel-bar" className="flex min-w-0 flex-1 flex-col justify-end gap-1">
+                  <span className="truncate text-center text-xs">{formatCenti(bar.value, ctx.locale)}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`block rounded-t ${bar.anomaly ? "bg-red-600" : "bg-accent"}`}
+                    style={{ height: `${bar.heightPercent * 0.8}%` }}
+                  />
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted">{m["fuel.chart.legend"]}</p>
+          </>
+        )}
+      </section>
+
+      <section data-testid="fuel-section" className={CARD_CLASS}>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold">{m["fuel.title"]}</h2>
+            <p className="text-sm text-muted">{fillTemplate(m["fuel.threshold"], { percent: fuel.anomalyPercent })}</p>
+          </div>
+          {canSettings ? (
+            <PercentForm
+              initial={fuel.anomalyPercent}
+              label={m["fuel.thresholdLabel"]}
+              saveLabel={m["common.save"]}
+              errors={errors}
+            />
+          ) : null}
+        </div>
+        {canEdit ? (
+          <FormPanel
+            buttonLabel={m["fuel.add"]}
+            variant="primary"
+            endpoint={`/api/vehicles/${id}/fuel`}
+            method="POST"
+            fields={fuelFields}
+            initial={{ ...emptyValues(fuelFields), filledAt: today, currency: "UZS", fullTank: "true" }}
+            errors={errors}
+            labels={labels}
+            testId="add-fuel"
+          />
+        ) : null}
+        {fuel.items.length === 0 ? (
+          <p className="text-sm text-muted">{m["fuel.empty"]}</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {fuel.items.map(({ entry, interval }) => (
+              <li key={entry.id} data-testid="fuel-row" className="flex flex-wrap items-center gap-3 py-3 text-sm">
+                <span className="font-medium">{isoDay(entry.filledAt)}</span>
+                <span>{fillTemplate(m["fuel.liters"], { liters: formatCenti(entry.litersCenti, ctx.locale) })}</span>
+                <span>{formatMoney(entry.totalMinor, entry.currency, ctx.locale)}</span>
+                {entry.odometerKm === null ? null : <span>{fillTemplate(m["fuel.km"], { km: entry.odometerKm })}</span>}
+                {entry.fullTank ? null : <Badge tone="muted">{m["fuel.partial"]}</Badge>}
+                {interval === null ? null : (
+                  <span>{fillTemplate(m["fuel.per100"], { value: formatCenti(interval.centiPer100Km, ctx.locale) })}</span>
+                )}
+                {interval?.anomaly === true ? (
+                  <Badge tone="danger" testId="fuel-anomaly">
+                    {m["fuel.anomaly"]}
+                  </Badge>
+                ) : null}
+                {canDelete ? (
+                  <ActionButton
+                    endpoint={`/api/vehicles/${id}/fuel/${entry.id}`}
+                    method="DELETE"
+                    label={m["fleet.delete"]}
+                    confirmText={m["fleet.confirmDelete"]}
+                    errors={errors}
+                    testId={`delete-fuel-${entry.id}`}
+                  />
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section data-testid="maintenance-section" className={CARD_CLASS}>
+        <h2 className="text-lg font-semibold">{m["maintenance.title"]}</h2>
+        {maintenance.reminders.length === 0 ? null : (
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold">{m["maintenance.reminders"]}</h3>
+            <ul className="space-y-2">
+              {maintenance.reminders.map((reminder) => (
+                <li key={reminder.entryId} data-testid="reminder" className="flex flex-wrap items-center gap-2 text-sm">
+                  <Badge tone={DUE_TONES[reminder.status]}>{m[`maintenance.due.${reminder.status}`]}</Badge>
+                  <span>{m[`maintenance.type.${reminder.type}`]}</span>
+                  {reminder.nextDueAt === null ? null : (
+                    <span>{fillTemplate(m["maintenance.nextDate"], { date: isoDay(reminder.nextDueAt) ?? "" })}</span>
+                  )}
+                  {reminder.nextDueOdometerKm === null ? null : (
+                    <span>{fillTemplate(m["maintenance.nextKm"], { km: reminder.nextDueOdometerKm })}</span>
+                  )}
+                  {canEdit ? (
+                    <ActionButton
+                      endpoint={`/api/vehicles/${id}/maintenance/${reminder.entryId}`}
+                      method="PATCH"
+                      body={{ clearNextDue: true }}
+                      label={m["maintenance.clearReminder"]}
+                      errors={errors}
+                      testId={`clear-reminder-${reminder.entryId}`}
+                    />
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {canEdit ? (
+          <FormPanel
+            buttonLabel={m["maintenance.add"]}
+            variant="primary"
+            endpoint={`/api/vehicles/${id}/maintenance`}
+            method="POST"
+            fields={maintenanceFields}
+            initial={{ ...emptyValues(maintenanceFields), type: "OIL", performedAt: today, currency: "UZS" }}
+            errors={errors}
+            labels={labels}
+            testId="add-maintenance"
+          />
+        ) : null}
+        {maintenance.items.length === 0 ? (
+          <p className="text-sm text-muted">{m["maintenance.empty"]}</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {maintenance.items.map((record) => (
+              <li key={record.id} data-testid="maintenance-row" className="flex flex-wrap items-center gap-3 py-3 text-sm">
+                <span className="font-medium">{isoDay(record.performedAt)}</span>
+                <span>{m[`maintenance.type.${record.type}`]}</span>
+                {record.costMinor === 0n ? null : <span>{formatMoney(record.costMinor, record.currency, ctx.locale)}</span>}
+                {record.vendor === null ? null : <span>{record.vendor}</span>}
+                {record.description === null ? null : <span className="text-muted">{record.description}</span>}
+                {canDelete ? (
+                  <ActionButton
+                    endpoint={`/api/vehicles/${id}/maintenance/${record.id}`}
+                    method="DELETE"
+                    label={m["fleet.delete"]}
+                    confirmText={m["fleet.confirmDelete"]}
+                    errors={errors}
+                    testId={`delete-maintenance-${record.id}`}
+                  />
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
+===== src\app\(app)\inventory\page.tsx =====
+import Link from "next/link";
+import { ArchiveButton } from "@/components/app/archive-button";
+import { ActionButton } from "@/components/app/fleet-actions";
+import { FormPanel } from "@/components/app/form-panel";
+import {
+  Badge,
+  CARD_CLASS,
+  CardList,
+  EmptyState,
+  FilterBar,
+  ForbiddenNotice,
+  NoResults,
+  PageHeader,
+  UpgradeNotice,
+} from "@/components/app/ui";
+import { emptyValues, pickErrorMessages, type FormField } from "@/lib/app-ui";
+import { appMessages } from "@/lib/i18n/app-messages";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+import { CURRENCIES, formatMinor, formatMoney } from "@/lib/money";
+import { canDo, requirePageAccess } from "@/server/domain/page-context";
+import { listQueryFromParams, type PageParams } from "@/server/domain/params";
+import { getFleetDeps } from "@/server/fleet/deps";
+import { listItems } from "@/server/inventory/service";
+import { hasFeature } from "@/server/plans/deps";
+
+const DEFAULT_UNITS = { uz: "dona", ru: "шт", en: "pcs" } as const;
+
+export default async function InventoryPage({
+  searchParams,
+}: {
+  searchParams: Promise<PageParams & { low?: string }>;
+}) {
+  const access = await requirePageAccess("INVENTORY", "VIEW");
+  const m = appMessages[access.locale];
+  if (!access.allowed) return <ForbiddenNotice messages={m} />;
+
+  const { ctx } = access;
+  if (!(await hasFeature(ctx.companyId, "inventory"))) {
+    return <UpgradeNotice messages={m} text={m["addon.inventory"]} />;
+  }
+
+  const params = await searchParams;
+  const query = { ...listQueryFromParams(params), lowOnly: params.low === "1" };
+  const [page, canEdit, canDelete] = await Promise.all([
+    listItems(getFleetDeps(), ctx.companyId, query),
+    canDo(ctx, "INVENTORY", "EDIT"),
+    canDo(ctx, "INVENTORY", "DELETE"),
+  ]);
+
+  const errors = pickErrorMessages(m);
+  const labels = { save: m["common.save"], saving: m["common.saving"], cancel: m["common.cancel"] };
+  const fields: FormField[] = [
+    { name: "sku", label: m["inventory.field.sku"], kind: "text", required: true, maxLength: 64 },
+    { name: "name", label: m["inventory.field.name"], kind: "text", required: true, maxLength: 160 },
+    { name: "unit", label: m["inventory.field.unit"], kind: "text", required: true, maxLength: 16 },
+    { name: "minQuantity", label: m["inventory.field.minQuantity"], kind: "number" },
+    { name: "unitCost", label: m["inventory.field.unitCost"], kind: "text", maxLength: 32 },
+    {
+      name: "currency",
+      label: m["inventory.field.currency"],
+      kind: "select",
+      required: true,
+      options: CURRENCIES.map((code) => ({ value: code, label: code })),
+    },
+    { name: "location", label: m["inventory.field.location"], kind: "text", maxLength: 120 },
+  ];
+
+  const addPanel = canEdit ? (
+    <FormPanel
+      buttonLabel={m["inventory.add"]}
+      variant="primary"
+      endpoint="/api/inventory"
+      method="POST"
+      fields={fields}
+      initial={{ ...emptyValues(fields), unit: DEFAULT_UNITS[ctx.locale], currency: "UZS" }}
+      errors={errors}
+      labels={labels}
+      testId="add-item"
+    />
+  ) : null;
+
+  const filtered = query.q !== null || query.status !== "active" || query.lowOnly;
+  if (page.total === 0 && !filtered) {
+    return (
+      <EmptyState title={m["inventory.empty.title"]} text={m["inventory.empty.text"]}>
+        {addPanel}
+      </EmptyState>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader title={m["inventory.title"]} total={page.total} messages={m} action={addPanel} />
+      <FilterBar
+        action="/inventory"
+        q={query.q}
+        status={query.status}
+        placeholder={m["inventory.search.placeholder"]}
+        messages={m}
+      >
+        <label className="flex h-10 items-center gap-2 text-sm">
+          <input type="checkbox" name="low" value="1" defaultChecked={query.lowOnly} data-testid="filter-low" />
+          <span>{m["inventory.lowOnly"]}</span>
+        </label>
+      </FilterBar>
+      {page.items.length === 0 ? (
+        <NoResults messages={m} resetHref="/inventory" />
+      ) : (
+        <CardList>
+          {page.items.map((item) => (
+            <li key={item.id} data-testid="item-card" className={CARD_CLASS}>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-lg font-semibold">
+                    <Link href={`/inventory/${item.id}`} className="underline-offset-4 hover:underline">
+                      {item.name}
+                    </Link>
+                  </p>
+                  <p className="text-sm text-muted">
+                    {[item.sku, item.location].filter((part): part is string => part !== null).join(" · ")}
+                  </p>
+                </div>
+                {item.isActive ? null : <Badge tone="muted">{m["common.status.archived"]}</Badge>}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-2xl font-bold" data-testid="item-quantity">
+                  {fillTemplate(m["inventory.quantity"], { count: item.quantityOnHand, unit: item.unit })}
+                </span>
+                {item.lowStock ? (
+                  <Badge tone="warning" testId="low-stock">
+                    {m["inventory.lowStock"]}
+                  </Badge>
+                ) : null}
+                {item.unitCostMinor === 0n ? null : (
+                  <Badge tone="muted">{formatMoney(item.unitCostMinor, item.currency, ctx.locale)}</Badge>
+                )}
+              </div>
+              <div className="flex flex-wrap items-start gap-4">
+                {canEdit ? (
+                  <>
+                    <FormPanel
+                      buttonLabel={m["common.edit"]}
+                      variant="link"
+                      endpoint={`/api/inventory/${item.id}`}
+                      method="PATCH"
+                      fields={fields}
+                      initial={{
+                        sku: item.sku,
+                        name: item.name,
+                        unit: item.unit,
+                        minQuantity: String(item.minQuantity),
+                        unitCost: formatMinor(item.unitCostMinor, item.currency, ctx.locale),
+                        currency: item.currency,
+                        location: item.location ?? "",
+                      }}
+                      errors={errors}
+                      labels={labels}
+                      testId={`edit-item-${item.id}`}
+                    />
+                    <ArchiveButton
+                      endpoint={`/api/inventory/${item.id}`}
+                      isActive={item.isActive}
+                      archiveLabel={m["common.archive"]}
+                      restoreLabel={m["common.restore"]}
+                      errors={errors}
+                      testId={`item-${item.id}`}
+                    />
+                  </>
+                ) : null}
+                {canDelete ? (
+                  <ActionButton
+                    endpoint={`/api/inventory/${item.id}`}
+                    method="DELETE"
+                    label={m["fleet.delete"]}
+                    confirmText={m["fleet.confirmDelete"]}
+                    errors={errors}
+                    testId={`delete-item-${item.id}`}
+                  />
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </CardList>
+      )}
+    </>
+  );
+}
+
+===== src\app\(app)\routing\page.tsx =====
+import { RoutePlanner } from "@/components/app/route-planner";
+import { ForbiddenNotice, UpgradeNotice } from "@/components/app/ui";
+import { pickErrorMessages } from "@/lib/app-ui";
+import { appMessages } from "@/lib/i18n/app-messages";
+import { requirePageAccess } from "@/server/domain/page-context";
+import { hasFeature } from "@/server/plans/deps";
+import { MAX_STOPS } from "@/server/routing/optimize";
+
+export default async function RoutingPage() {
+  const access = await requirePageAccess("ROUTING", "VIEW");
+  const m = appMessages[access.locale];
+  if (!access.allowed) return <ForbiddenNotice messages={m} />;
+
+  const { ctx } = access;
+  if (!(await hasFeature(ctx.companyId, "routing"))) {
+    return <UpgradeNotice messages={m} text={m["addon.routing"]} />;
+  }
+
+  return (
+    <>
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">{m["routing.title"]}</h1>
+        <p className="text-sm text-muted">{m["routing.intro"]}</p>
+      </div>
+      <RoutePlanner
+        locale={ctx.locale}
+        maxStops={MAX_STOPS}
+        errors={pickErrorMessages(m)}
+        labels={{
+          start: m["routing.start"],
+          stops: m["routing.stops"],
+          name: m["routing.field.name"],
+          lat: m["routing.field.lat"],
+          lng: m["routing.field.lng"],
+          addStop: m["routing.addStop"],
+          removeStop: m["routing.removeStop"],
+          calculate: m["routing.calculate"],
+          calculating: m["routing.calculating"],
+          result: m["routing.result"],
+          total: m["routing.total"],
+          leg: m["routing.leg"],
+          estimate: m["routing.estimate"],
+        }}
+      />
+    </>
+  );
+}
+
+===== src\app\api\vehicles\[id]\fuel\route.ts =====
+import { getFleetDeps } from "@/server/fleet/deps";
+import { handleCreateFuel, handleListFuel } from "@/server/fuel/handlers";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type Context = { params: Promise<{ id: string }> };
+
+export async function GET(request: Request, { params }: Context): Promise<Response> {
+  return handleListFuel(request, getFleetDeps(), (await params).id);
+}
+
+export async function POST(request: Request, { params }: Context): Promise<Response> {
+  return handleCreateFuel(request, getFleetDeps(), (await params).id);
+}
+
+===== fleet components and helpers =====
+C:\Users\Muhammadsodiq\Desktop\tms\src\components\app\fleet-actions.tsx
+C:\Users\Muhammadsodiq\Desktop\tms\tests\helpers\billing.ts
+C:\Users\Muhammadsodiq\Desktop\tms\tests\helpers\compliance.ts
+C:\Users\Muhammadsodiq\Desktop\tms\tests\helpers\documents.ts
+C:\Users\Muhammadsodiq\Desktop\tms\tests\helpers\domain.ts
+C:\Users\Muhammadsodiq\Desktop\tms\tests\helpers\entitlements.ts
+C:\Users\Muhammadsodiq\Desktop\tms\tests\helpers\finance.ts
+C:\Users\Muhammadsodiq\Desktop\tms\tests\helpers\memory.ts
+C:\Users\Muhammadsodiq\Desktop\tms\tests\helpers\orders.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\auth.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\billing.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\compliance.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\currency.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\directory.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\driver.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\finance.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\gps-public.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\landing.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\notifications.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\orders.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\reports.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\verify.spec.ts
+C:\Users\Muhammadsodiq\Desktop\tms\e2e\helpers\services.ts

@@ -1,0 +1,668 @@
+﻿
+
+===== src\lib\fleet-ui.ts =====
+import type { AppLocale } from "./i18n/locales";
+
+const CHART_LIMIT = 12;
+
+const separator = (locale: AppLocale): string => (locale === "en" ? "." : ",");
+
+/** 3050 -> "30,50" (uz, ru) or "30.50" (en). For litres and L/100 km held in hundredths. */
+export function formatCenti(centi: number, locale: AppLocale): string {
+  return `${Math.floor(centi / 100)}${separator(locale)}${String(centi % 100).padStart(2, "0")}`;
+}
+
+/** Whole metres -> kilometres with one decimal. */
+export function formatKm(meters: number, locale: AppLocale): string {
+  const tenths = Math.round(meters / 100);
+  return `${Math.floor(tenths / 10)}${separator(locale)}${tenths % 10}`;
+}
+
+export interface ChartBar {
+  id: string;
+  /** 2..100, relative to the largest shown value. */
+  heightPercent: number;
+  value: number;
+  anomaly: boolean;
+}
+
+/** The latest intervals, oldest first, scaled for a bar chart. */
+export function chartBars(
+  intervals: ReadonlyArray<{ entryId: string; centiPer100Km: number; anomaly: boolean }>,
+): ChartBar[] {
+  const shown = intervals.slice(-CHART_LIMIT);
+  const max = Math.max(1, ...shown.map((item) => item.centiPer100Km));
+  return shown.map((item) => ({
+    id: item.entryId,
+    heightPercent: Math.max(2, Math.round((item.centiPer100Km / max) * 100)),
+    value: item.centiPer100Km,
+    anomaly: item.anomaly,
+  }));
+}
+export interface PointRow {
+  key: string;
+  name: string;
+  lat: string;
+  lng: string;
+}
+
+/** Accepts "41.311" or "41,311". Null when it is not a coordinate within ±limit. */
+export function parseCoordinate(text: string, limit: number): number | null {
+  const normalized = text.trim().replace(",", ".");
+  if (!/^-?\d{1,3}(?:\.\d+)?$/.test(normalized)) return null;
+  const value = Number(normalized);
+  return Math.abs(value) <= limit ? value : null;
+}
+
+interface RequestPoint {
+  id: string;
+  lat: number;
+  lng: number;
+}
+
+export type RouteRequest =
+  | { ok: true; body: { start: RequestPoint; stops: RequestPoint[] } }
+  | { ok: false; code: "INVALID_POINT" | "NO_STOPS" };
+
+function toPoint(row: PointRow): RequestPoint | null {
+  const lat = parseCoordinate(row.lat, 90);
+  const lng = parseCoordinate(row.lng, 180);
+  return lat === null || lng === null ? null : { id: row.key, lat, lng };
+}
+
+/** Completely empty stop rows are ignored. Ids are the row keys, so two stops may share a name. */
+export function buildRouteRequest(start: PointRow, stops: readonly PointRow[]): RouteRequest {
+  const origin = toPoint(start);
+  if (origin === null) return { ok: false, code: "INVALID_POINT" };
+  const points: RequestPoint[] = [];
+  for (const row of stops) {
+    if (`${row.name}${row.lat}${row.lng}`.trim() === "") continue;
+    const point = toPoint(row);
+    if (point === null) return { ok: false, code: "INVALID_POINT" };
+    points.push(point);
+  }
+  if (points.length === 0) return { ok: false, code: "NO_STOPS" };
+  return { ok: true, body: { start: origin, stops: points } };
+}
+
+===== src\lib\fleet-ui.test.ts =====
+import { describe, expect, it } from "vitest";
+import { buildRouteRequest, parseCoordinate } from "./fleet-ui";
+
+describe("route planner input", () => {
+  const row = (key: string, lat: string, lng: string) => ({ key, name: "", lat, lng });
+
+  it("reads coordinates with a dot or a comma and checks the range", () => {
+    expect(parseCoordinate(" 41,311 ", 90)).toBe(41.311);
+    expect(parseCoordinate("-69.28", 180)).toBe(-69.28);
+    expect(parseCoordinate("91", 90)).toBeNull();
+    expect(parseCoordinate("", 90)).toBeNull();
+    expect(parseCoordinate("1e2", 180)).toBeNull();
+  });
+
+  it("skips empty rows and keeps row keys as ids", () => {
+    const result = buildRouteRequest(row("start", "0", "0"), [row("s1", "", ""), row("s2", "0", "1")]);
+    expect(result).toEqual({
+      ok: true,
+      body: { start: { id: "start", lat: 0, lng: 0 }, stops: [{ id: "s2", lat: 0, lng: 1 }] },
+    });
+  });
+
+  it("reports a half-filled row and a route without stops", () => {
+    expect(buildRouteRequest(row("start", "0", "0"), [row("s1", "1", "")])).toEqual({
+      ok: false,
+      code: "INVALID_POINT",
+    });
+    expect(buildRouteRequest(row("start", "0", "0"), [row("s1", "", "")])).toEqual({
+      ok: false,
+      code: "NO_STOPS",
+    });
+  });
+});
+
+===== e2e\billing.spec.ts =====
+import { createHash, randomBytes, randomInt } from "node:crypto";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { PrismaClient, type SubscriptionStatus } from "@prisma/client";
+import { Redis } from "ioredis";
+import { SESSION_COOKIE } from "../src/lib/auth-paths";
+import { ADD_ONS, PLANS } from "../src/lib/catalog";
+import { servicesReachable } from "./helpers/services";
+
+const E2E_DATABASE_URL = "postgresql://e2e:e2e@localhost:5432/yolnoma_e2e";
+const E2E_REDIS_URL = "redis://localhost:6379";
+const DAY_MS = 86_400_000;
+
+function planOf(code: string) {
+  const plan = PLANS.find((entry) => entry.code === code);
+  if (plan === undefined) throw new Error(`plan ${code} is not in the catalogue`);
+  return plan;
+}
+
+async function getJson(page: Page, path: string) {
+  return page.evaluate(async (target) => {
+    const response = await fetch(target);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return { status: response.status, body: (await response.json()) as Record<string, any> };
+  }, path);
+}
+
+async function postJson(page: Page, path: string, payload: unknown) {
+  return page.evaluate(
+    async ({ target, data }) => {
+      const response = await fetch(target, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return { status: response.status, body: (await response.json()) as Record<string, any> };
+    },
+    { target: path, data: payload },
+  );
+}
+
+async function signIn(context: BrowserContext, baseURL: string | undefined, token: string) {
+  await context.clearCookies();
+  await context.addCookies([{ name: SESSION_COOKIE, value: token, url: baseURL ?? "" }]);
+}
+
+test.describe("without a session", () => {
+  test("the billing APIs refuse anonymous callers", async ({ request }) => {
+    for (const path of ["/api/billing/subscription", "/api/billing/addons"]) {
+      expect((await request.get(path)).status(), path).toBe(401);
+    }
+  });
+
+  test("the billing page needs a session", async ({ page }) => {
+    await page.goto("/settings/billing");
+    expect(new URL(page.url()).pathname).not.toBe("/settings/billing");
+  });
+});
+
+test.describe("with a session", () => {
+  let db: PrismaClient | undefined;
+  let redis: Redis | undefined;
+
+  test.beforeAll(async () => {
+    if (!(await servicesReachable())) {
+      test.skip(true, "needs postgres and redis: run npm run db:up");
+    }
+    db = new PrismaClient({ datasourceUrl: E2E_DATABASE_URL });
+    redis = new Redis(E2E_REDIS_URL);
+    // Insert-only, exactly like prisma/seed.ts: never overwrites prices edited later.
+    for (const plan of PLANS) await db.plan.upsert({ where: { code: plan.code }, update: {}, create: plan });
+    for (const addOn of ADD_ONS) await db.addOn.upsert({ where: { code: addOn.code }, update: {}, create: addOn });
+  });
+
+  test.afterAll(async () => {
+    await db?.$disconnect();
+    redis?.disconnect();
+  });
+
+  function services(): { prisma: PrismaClient; store: Redis } {
+    if (db === undefined || redis === undefined) throw new Error("services are not connected");
+    return { prisma: db, store: redis };
+  }
+
+  async function seedCompany(suffix: string, status: SubscriptionStatus, planCode = "TRIAL") {
+    const { prisma, store } = services();
+    const phone = `+99890${randomInt(1_000_000, 9_999_999)}`;
+    const { id: companyId } = await prisma.company.create({ data: { name: `E2E billing ${suffix}` } });
+    const user = await prisma.user.create({
+      data: { companyId, role: "OWNER", status: "ACTIVE", fullName: "E2E Owner", phone },
+    });
+    const plan = await prisma.plan.findUniqueOrThrow({ where: { code: planCode } });
+    const now = Date.now();
+    const subscription = await prisma.subscription.create({
+      data: {
+        companyId,
+        planId: plan.id,
+        status,
+        trialEndsAt: status === "TRIAL" ? new Date(now + 14 * DAY_MS) : null,
+        currentPeriodStart: new Date(now - DAY_MS),
+        currentPeriodEnd: new Date(now + (status === "TRIAL" ? 14 : status === "ACTIVE" ? 30 : -1) * DAY_MS),
+        expiredAt: status === "EXPIRED" ? new Date(now - DAY_MS) : null,
+      },
+    });
+    const token = randomBytes(32).toString("base64url");
+    await store.set(
+      `session:${createHash("sha256").update(token).digest("hex")}`,
+      JSON.stringify({ userId: user.id, createdAt: new Date().toISOString() }),
+      "EX",
+      600,
+    );
+    return { companyId, userId: user.id, subscriptionId: subscription.id, token };
+  }
+
+  test("a trial company sees the days left, its usage and every plan with prices from the catalogue", async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const owner = await seedCompany(randomBytes(4).toString("hex"), "TRIAL");
+    await signIn(context, baseURL, owner.token);
+    await page.goto("/settings/billing");
+
+    const banner = page.getByTestId("billing-banner");
+    await expect(banner).toHaveAttribute("data-kind", "trial");
+    await expect(banner).toContainText("14");
+    await expect(page.getByTestId("usage-vehicles")).toContainText(`0/${planOf("TRIAL").maxVehicles}`);
+
+    for (const plan of PLANS) await expect(page.getByTestId(`plan-${plan.code}`)).toBeVisible();
+    await expect(page.getByTestId("plan-TRIAL")).toHaveAttribute("data-current", "true");
+    await expect(page.getByTestId("plan-STARTER")).toHaveAttribute("data-current", "false");
+
+    const price = (await page.getByTestId("plan-price-STARTER").textContent()) ?? "";
+    expect(price.replace(/\D/g, "")).toContain((planOf("STARTER").monthlyPriceMinor / 100n).toString());
+  });
+
+  test("an expired company sees the expired banner and can still use billing", async ({ page, context, baseURL }) => {
+    const owner = await seedCompany(randomBytes(4).toString("hex"), "EXPIRED");
+    await signIn(context, baseURL, owner.token);
+    await page.goto("/settings/billing");
+
+    await expect(page.getByTestId("billing-banner")).toHaveAttribute("data-kind", "expired");
+    await expect(page.getByTestId("plan-action-STARTER")).toBeVisible();
+    await expect(page.getByTestId("enterprise-contact")).toBeVisible();
+
+    const subscription = await getJson(page, "/api/billing/subscription");
+    expect(subscription.status).toBe(200);
+    expect(subscription.body.subscription).toMatchObject({ status: "EXPIRED", readOnly: true });
+  });
+
+  test("a company never sees another company's plan or add-ons", async ({ page, context, baseURL }) => {
+    const { prisma } = services();
+    const suffix = randomBytes(4).toString("hex");
+    const mine = await seedCompany(suffix, "TRIAL");
+    const other = await seedCompany(`${suffix}-other`, "ACTIVE", "BUSINESS");
+    const gps = await prisma.addOn.findUniqueOrThrow({ where: { code: "GPS" } });
+    await prisma.subscriptionAddOn.create({
+      data: {
+        companyId: other.companyId,
+        subscriptionId: other.subscriptionId,
+        addOnId: gps.id,
+        activatedAt: new Date(),
+        expiresAt: null,
+      },
+    });
+
+    await signIn(context, baseURL, mine.token);
+    await page.goto("/settings/billing");
+    await expect(page.getByTestId("addon-state-GPS")).toHaveAttribute("data-state", "AVAILABLE");
+
+    const spoofed = await getJson(page, `/api/billing/subscription?companyId=${other.companyId}`);
+    expect(spoofed.body.subscription).toMatchObject({ planCode: "TRIAL", status: "TRIAL" });
+    const spoofedAddOns = await getJson(page, `/api/billing/addons?companyId=${other.companyId}`);
+    expect(spoofedAddOns.body.addOns.find((entry: { code: string }) => entry.code === "GPS")).toMatchObject({ state: "AVAILABLE" });
+
+    await signIn(context, baseURL, other.token);
+    await page.reload();
+    await expect(page.getByTestId("addon-state-GPS")).toHaveAttribute("data-state", "ACTIVE");
+    await expect(page.getByTestId("plan-BUSINESS")).toHaveAttribute("data-current", "true");
+  });
+
+  test("the enterprise contact request creates a lead for this company only", async ({ page, context, baseURL }) => {
+    const { prisma } = services();
+    const suffix = randomBytes(4).toString("hex");
+    const mine = await seedCompany(suffix, "TRIAL");
+    const other = await seedCompany(`${suffix}-other`, "TRIAL");
+
+    await signIn(context, baseURL, mine.token);
+    await page.goto("/settings/billing");
+    await page.getByTestId("enterprise-contact").click();
+    await page.getByTestId("request-name").fill("Aziz Karimov");
+    await page.getByTestId("request-phone").fill("+998 90 123 45 67");
+    await page.getByTestId("request-note").fill("Need a quote");
+    await page.getByTestId("request-submit").click();
+
+    await expect(page.getByTestId("billing-notice")).toHaveAttribute("data-kind", "ok");
+    await expect(page.getByTestId("request-form")).toHaveCount(0);
+
+    const leads = await prisma.addOnLead.findMany({ where: { companyId: mine.companyId } });
+    expect(leads).toHaveLength(1);
+    expect(leads[0]).toMatchObject({
+      kind: "ENTERPRISE",
+      addOnCode: null,
+      requestedById: mine.userId,
+      contactPhone: "+998901234567",
+      note: "Need a quote",
+      status: "NEW",
+    });
+    expect(await prisma.addOnLead.count({ where: { companyId: other.companyId } })).toBe(0);
+  });
+
+  test("an add-on request marks the add-on as requested and a second request is refused", async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const { prisma } = services();
+    const mine = await seedCompany(randomBytes(4).toString("hex"), "TRIAL");
+    await signIn(context, baseURL, mine.token);
+    await page.goto("/settings/billing");
+
+    await page.getByTestId("addon-request-GPS").click();
+    await page.getByTestId("request-name").fill("Aziz Karimov");
+    await page.getByTestId("request-phone").fill("+998 90 123 45 67");
+    await page.getByTestId("request-submit").click();
+
+    await expect(page.getByTestId("addon-state-GPS")).toHaveAttribute("data-state", "REQUESTED");
+    await expect(page.getByTestId("addon-request-GPS")).toHaveCount(0);
+
+    const lead = await prisma.addOnLead.findFirstOrThrow({ where: { companyId: mine.companyId } });
+    expect(lead).toMatchObject({ kind: "ADDON", addOnCode: "GPS", requestedById: mine.userId, status: "NEW" });
+
+    const again = await postJson(page, "/api/billing/request", {
+      kind: "ADDON",
+      code: "GPS",
+      contactName: "Aziz Karimov",
+      contactPhone: "+998 90 123 45 67",
+    });
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe("ALREADY_REQUESTED");
+  });
+
+  test("buying a plan and switching add-ons works only where the server allows the stub", async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const mine = await seedCompany(randomBytes(4).toString("hex"), "TRIAL");
+    await signIn(context, baseURL, mine.token);
+    await page.goto("/settings/billing");
+
+    const addOns = await getJson(page, "/api/billing/addons");
+    const stubOn = addOns.body.stubActivation === true;
+
+    if (stubOn) {
+      await page.getByTestId("addon-activate-ANALYTICS").click();
+      await expect(page.getByTestId("addon-state-ANALYTICS")).toHaveAttribute("data-state", "ACTIVE");
+      await page.getByTestId("addon-deactivate-ANALYTICS").click();
+      await expect(page.getByTestId("addon-state-ANALYTICS")).toHaveAttribute("data-state", "AVAILABLE");
+
+      await page.getByTestId("plan-action-STARTER").click();
+      await expect(page.getByTestId("plan-STARTER")).toHaveAttribute("data-current", "true");
+      await expect(page.getByTestId("billing-banner")).toHaveCount(0);
+      const subscription = await getJson(page, "/api/billing/subscription");
+      expect(subscription.body.subscription).toMatchObject({ planCode: "STARTER", status: "ACTIVE", readOnly: false });
+    } else {
+      await expect(page.getByTestId("addon-activate-ANALYTICS")).toHaveCount(0);
+      const refused = await postJson(page, "/api/billing/addons", { code: "ANALYTICS", action: "activate" });
+      expect(refused.status).toBe(403);
+      expect(refused.body.error.code).toBe("STUB_NOT_ALLOWED");
+
+      await page.getByTestId("plan-action-STARTER").click();
+      await expect(page.getByTestId("billing-notice")).toHaveAttribute("data-kind", "error");
+      const subscription = await getJson(page, "/api/billing/subscription");
+      expect(subscription.body.subscription).toMatchObject({ planCode: "TRIAL", status: "TRIAL" });
+    }
+  });
+
+  test("an expired company can read but not write, while a trial company can write", async ({ page, context, baseURL }) => {
+    const suffix = randomBytes(4).toString("hex");
+    const expired = await seedCompany(suffix, "EXPIRED");
+    const trial = await seedCompany(`${suffix}-trial`, "TRIAL");
+
+    await signIn(context, baseURL, expired.token);
+    await page.goto("/settings/billing");
+    const read = await getJson(page, "/api/clients");
+    expect(read.status).toBe(200);
+    const blocked = await postJson(page, "/api/clients", { name: `E2E client ${suffix}` });
+    expect(blocked.status).toBe(402);
+    expect(blocked.body.error).toMatchObject({ code: "SUBSCRIPTION_EXPIRED", upgrade: true, readOnly: true });
+
+    await signIn(context, baseURL, trial.token);
+    await page.reload();
+    const allowed = await postJson(page, "/api/clients", { name: `E2E client ${suffix}` });
+    expect(allowed.status).not.toBe(402);
+    expect(allowed.status).not.toBe(404);
+  });
+});
+
+===== e2e\reports.spec.ts =====
+import { createHash, randomBytes, randomInt } from "node:crypto";
+import { expect, test } from "@playwright/test";
+import { PrismaClient } from "@prisma/client";
+import { Redis } from "ioredis";
+import { SESSION_COOKIE } from "../src/lib/auth-paths";
+import { servicesReachable } from "./helpers/services";
+
+const E2E_DATABASE_URL = "postgresql://e2e:e2e@localhost:5432/yolnoma_e2e";
+const E2E_REDIS_URL = "redis://localhost:6379";
+
+test.describe("without a session", () => {
+  test("the report APIs refuse anonymous callers", async ({ request }) => {
+    for (const path of [
+      "/api/reports/dashboard",
+      "/api/reports/trip-profit",
+      "/api/reports/analytics",
+      "/api/reports/export",
+    ]) {
+      expect((await request.get(path)).status(), path).toBe(401);
+    }
+  });
+
+  test("the dashboard page needs a session", async ({ page }) => {
+    await page.goto("/dashboard");
+    expect(new URL(page.url()).pathname).not.toBe("/dashboard");
+  });
+});
+
+test.describe("with a session", () => {
+  let db: PrismaClient | undefined;
+  let redis: Redis | undefined;
+
+  test.beforeAll(async () => {
+    if (!(await servicesReachable())) {
+      test.skip(true, "needs postgres and redis: run npm run db:up");
+    }
+    db = new PrismaClient({ datasourceUrl: E2E_DATABASE_URL });
+    redis = new Redis(E2E_REDIS_URL);
+  });
+
+  test.afterAll(async () => {
+    await db?.$disconnect();
+    redis?.disconnect();
+  });
+
+  function services(): { prisma: PrismaClient; store: Redis } {
+    if (db === undefined || redis === undefined) throw new Error("services are not connected");
+    return { prisma: db, store: redis };
+  }
+
+  async function seedOwner(suffix: string) {
+    const { prisma, store } = services();
+    const phone = `+99890${randomInt(1_000_000, 9_999_999)}`;
+    const { id: companyId } = await prisma.company.create({ data: { name: `E2E ${suffix}` } });
+    const user = await prisma.user.create({
+      data: { companyId, role: "OWNER", status: "ACTIVE", fullName: "E2E Owner", phone },
+    });
+    const token = randomBytes(32).toString("base64url");
+    await store.set(
+      `session:${createHash("sha256").update(token).digest("hex")}`,
+      JSON.stringify({ userId: user.id, createdAt: new Date().toISOString() }),
+      "EX",
+      600,
+    );
+    return { companyId, token };
+  }
+
+  /** One vehicle, driver and client, one trip in transit, one USD invoice for it and one fuel expense. */
+  async function seedActivity(companyId: string, suffix: string, revenueMinor: bigint) {
+    const { prisma } = services();
+    const client = await prisma.client.create({ data: { companyId, name: `Client ${suffix}` } });
+    const category = await prisma.cargoCategory.create({ data: { companyId, code: "E2E", name: "E2E" } });
+    const kind = await prisma.vehicleKind.create({ data: { companyId, code: "E2E", name: "E2E" } });
+    const vehicle = await prisma.vehicle.create({
+      data: { companyId, kindId: kind.id, plate: `R${suffix}`, capacityKg: 1000 },
+    });
+    const driver = await prisma.driver.create({
+      data: { companyId, fullName: "E2E Driver", phone: `+99891${randomInt(1_000_000, 9_999_999)}` },
+    });
+    const order = await prisma.order.create({
+      data: {
+        companyId,
+        number: `E2E-${suffix}`,
+        type: "LOCAL",
+        status: "IN_TRANSIT",
+        clientId: client.id,
+        vehicleId: vehicle.id,
+        driverId: driver.id,
+        cargoCategoryId: category.id,
+        cargoDescription: "Test",
+        weightKg: 100,
+        priceMinor: 0n,
+        currency: "USD",
+        originCity: "Toshkent",
+        destinationCity: "Samarqand",
+        plannedPickupAt: new Date(),
+        plannedDeliveryAt: new Date(Date.now() + 2 * 86_400_000),
+      },
+    });
+    const invoice = await prisma.invoice.create({
+      data: {
+        companyId,
+        number: `INV-${suffix}`,
+        clientId: client.id,
+        status: "SENT",
+        currency: "USD",
+        issueDate: new Date(),
+        subtotalMinor: revenueMinor,
+        totalMinor: revenueMinor,
+      },
+    });
+    await prisma.invoiceItem.create({
+      data: {
+        companyId,
+        invoiceId: invoice.id,
+        orderId: order.id,
+        description: "Freight",
+        unitPriceMinor: revenueMinor,
+        totalMinor: revenueMinor,
+      },
+    });
+    await prisma.expense.create({
+      data: { companyId, category: "FUEL", amountMinor: 10_000n, currency: "USD", incurredAt: new Date(), orderId: order.id },
+    });
+  }
+
+  test("an empty company sees the checklist, zeros and empty states", async ({ page, context, baseURL }) => {
+    const owner = await seedOwner(randomBytes(4).toString("hex"));
+    await context.addCookies([{ name: SESSION_COOKIE, value: owner.token, url: baseURL ?? "" }]);
+    await page.goto("/dashboard");
+
+    await expect(page.getByTestId("checklist")).toBeVisible();
+    await expect(page.getByTestId("checklist-vehicle")).toHaveAttribute("data-done", "false");
+    await expect(page.getByTestId("kpi-activeTrips-value")).toHaveText("0");
+    await expect(page.getByTestId("kpi-vehicles-value")).toHaveText("0/0");
+    await expect(page.getByTestId("status-chart-empty")).toBeVisible();
+    await expect(page.getByTestId("weeks-empty")).toBeVisible();
+    await expect(page.getByTestId("finance-empty")).toBeVisible();
+    await expect(page.getByTestId("payments-empty")).toBeVisible();
+
+    const body = await page.evaluate(async () => (await fetch("/api/reports/dashboard")).json());
+    expect(body.finance.hasData).toBe(false);
+    expect(body.finance.blocks[0]).toMatchObject({ revenueMinor: "0", expensesMinor: "0", netMinor: "0", marginBps: null });
+  });
+
+  test("a company with data sees its own numbers and never another company's", async ({ page, context, baseURL }) => {
+    const suffix = randomBytes(4).toString("hex");
+    const mine = await seedOwner(suffix);
+    const other = await seedOwner(`${suffix}-other`);
+    await seedActivity(mine.companyId, suffix, 100_000n);
+    await seedActivity(other.companyId, `${suffix}o`, 987_654_321n);
+
+    await context.addCookies([{ name: SESSION_COOKIE, value: mine.token, url: baseURL ?? "" }]);
+    await page.goto("/dashboard");
+
+    await expect(page.getByTestId("kpi-activeTrips-value")).toHaveText("1");
+    await expect(page.getByTestId("kpi-vehicles-value")).toHaveText("0/1");
+    await expect(page.getByTestId("checklist")).toHaveCount(0);
+    await expect(page.getByTestId("finance-USD")).toBeVisible();
+    await expect(page.getByTestId("payments-USD")).toBeVisible();
+
+    const text = await page.evaluate(async () => (await fetch("/api/reports/dashboard?companyId=" + "x")).text());
+    expect(text).not.toContain("987654321");
+    const body = JSON.parse(text) as { finance: { blocks: Array<Record<string, unknown>> } };
+    expect(body.finance.blocks).toHaveLength(1);
+    expect(body.finance.blocks[0]).toMatchObject({
+      currency: "USD",
+      revenueMinor: "100000",
+      expensesMinor: "10000",
+      netMinor: "90000",
+      marginBps: 9000,
+      pendingMinor: "100000",
+    });
+  });
+
+  test("the monthly report downloads as Excel and PDF", async ({ context, baseURL }) => {
+    const owner = await seedOwner(randomBytes(4).toString("hex"));
+    await context.addCookies([{ name: SESSION_COOKIE, value: owner.token, url: baseURL ?? "" }]);
+
+    const xlsx = await context.request.get("/api/reports/export?format=xlsx");
+    expect(xlsx.status()).toBe(200);
+    expect(xlsx.headers()["content-disposition"]).toContain("report-");
+    expect([...(await xlsx.body()).subarray(0, 2)]).toEqual([0x50, 0x4b]);
+
+    const pdf = await context.request.get("/api/reports/export?format=pdf");
+    expect(pdf.status()).toBe(200);
+    expect((await pdf.body()).subarray(0, 4).toString()).toBe("%PDF");
+  });
+});
+
+===== src\lib\auth-paths.ts =====
+export const SESSION_COOKIE = "tms_session";
+export const SIGNUP_COOKIE = "tms_signup";
+export const DEFAULT_AFTER_LOGIN_PATH = "/dashboard";
+
+export const PROTECTED_PREFIXES: readonly string[] = [
+  "/dashboard",
+  "/orders",
+  "/cargo-board",
+  "/schedule",
+  "/clients",
+  "/vehicles",
+  "/drivers",
+  "/documents",
+  "/invoices",
+  "/payments",
+  "/expenses",
+  "/payroll",
+  "/fuel",
+  "/maintenance",
+  "/inventory",
+  "/reports",
+  "/calculator",
+  "/routing",
+  "/tracking",
+  "/map",
+  "/driver",
+  "/notifications",
+  "/onboarding",
+  "/settings",
+  "/settings/billing",
+  "/superadmin",
+];
+
+export function isProtectedPath(pathname: string): boolean {
+  return PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
+/** Only same-site relative paths are accepted as a post-login target (blocks open redirects). */
+export function safeNextPath(value: string | null | undefined): string {
+  if (value === null || value === undefined) return DEFAULT_AFTER_LOGIN_PATH;
+  if (value.length > 300 || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+    return DEFAULT_AFTER_LOGIN_PATH;
+  }
+  if (value === "/api" || value.startsWith("/api/")) return DEFAULT_AFTER_LOGIN_PATH;
+  if ([...value].some((char) => char.charCodeAt(0) < 32)) return DEFAULT_AFTER_LOGIN_PATH;
+  return value;
+}
+
+===== fleet pages =====
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\vehicles\page.tsx
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\vehicles\[id]\page.tsx
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\inventory\page.tsx
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\inventory\[id]\page.tsx
+C:\Users\Muhammadsodiq\Desktop\tms\src\app\(app)\routing\page.tsx

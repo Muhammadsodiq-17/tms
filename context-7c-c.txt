@@ -1,0 +1,486 @@
+﻿
+
+===== src\server\expenses\ports.ts =====
+import type { Currency, ExpenseCategory } from "@prisma/client";
+import type { GuardDeps } from "@/server/auth/guards";
+import type { EntitlementRepo } from "@/server/plans/ports";
+
+export const EXPENSE_CATEGORIES = ["FUEL", "TOLL", "REPAIR", "SALARY", "CUSTOMS", "OTHER"] as const satisfies readonly ExpenseCategory[];
+
+/** Set when the row was created by a fuel entry or a maintenance record. Such rows are read-only here. */
+export type ExpenseSource = "FUEL" | "MAINTENANCE";
+export type SourceFilter = "all" | "manual" | "linked";
+
+export interface ExpenseRecord {
+  id: string;
+  category: ExpenseCategory;
+  amountMinor: bigint;
+  currency: Currency;
+  incurredAt: Date;
+  description: string | null;
+  orderId: string | null;
+  orderNumber: string | null;
+  vehicleId: string | null;
+  vehiclePlate: string | null;
+  driverId: string | null;
+  driverName: string | null;
+  source: ExpenseSource | null;
+  createdAt: Date;
+}
+
+export interface ExpenseInput {
+  category: ExpenseCategory;
+  amountMinor: bigint;
+  currency: Currency;
+  incurredAt: Date;
+  description: string | null;
+  orderId: string | null;
+  vehicleId: string | null;
+  driverId: string | null;
+}
+
+export interface ExpenseFilter {
+  category: ExpenseCategory | null;
+  currency: Currency | null;
+  source: SourceFilter;
+  orderId: string | null;
+  vehicleId: string | null;
+  driverId: string | null;
+  /** Inclusive instants: start of the first day, end of the last day (UTC). */
+  from: Date | null;
+  to: Date | null;
+  q: string | null;
+}
+
+export interface ExpenseListQuery extends ExpenseFilter {
+  limit: number;
+  offset: number;
+}
+
+/** One row per currency and category. Amounts of different currencies are never added together. */
+export interface ExpenseTotalsRow {
+  currency: Currency;
+  category: ExpenseCategory;
+  totalMinor: bigint;
+  count: number;
+}
+
+export type ExpenseRefName = "order" | "vehicle" | "driver";
+
+export type ExpenseFailure = { ok: false; reason: "NOT_FOUND" } | { ok: false; reason: "LINKED"; source: ExpenseSource };
+export type ExpenseWriteResult = { ok: true; expense: ExpenseRecord } | ExpenseFailure;
+export type ExpenseDeleteResult = { ok: true } | ExpenseFailure;
+
+// Every method takes companyId first and only ever touches that company's rows.
+export interface ExpenseRepo {
+  list(companyId: string, query: ExpenseListQuery): Promise<{ items: ExpenseRecord[]; total: number }>;
+  totals(companyId: string, filter: ExpenseFilter): Promise<ExpenseTotalsRow[]>;
+  find(companyId: string, id: string): Promise<ExpenseRecord | null>;
+  /** Which of the given references do not exist inside this company. */
+  missingRefs(
+    companyId: string,
+    refs: { orderId: string | null; vehicleId: string | null; driverId: string | null },
+  ): Promise<ExpenseRefName[]>;
+  create(companyId: string, input: ExpenseInput): Promise<ExpenseRecord>;
+  /** Refuses rows linked to a fuel entry or a maintenance record. */
+  update(companyId: string, id: string, patch: Partial<ExpenseInput>): Promise<ExpenseWriteResult>;
+  delete(companyId: string, id: string): Promise<ExpenseDeleteResult>;
+}
+
+export interface ExpensesDeps extends GuardDeps {
+  readonly appUrl: string;
+  readonly now: () => Date;
+  readonly entitlements?: EntitlementRepo;
+  readonly expenses: ExpenseRepo;
+}
+
+===== src\server\expenses\schema.ts =====
+import { z } from "zod";
+import { CURRENCIES } from "@/lib/money";
+import { hasKeys, idField, isIsoDate, optionalText } from "@/server/domain/fields";
+import { ApiError, zEnum } from "@/server/http";
+import { EXPENSE_CATEGORIES, type ExpenseListQuery } from "./ports";
+
+const isoDate = z.string().trim().refine(isIsoDate, { message: "INVALID_DATE" });
+const startOfDay = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
+const endOfDay = (value: string): Date => new Date(`${value}T23:59:59.999Z`);
+
+/** Amounts travel as decimal strings of minor units (never as numbers). */
+export const amountField = z
+  .string()
+  .trim()
+  .regex(/^[1-9][0-9]{0,17}$/, { message: "INVALID_AMOUNT" })
+  .transform((value) => BigInt(value));
+
+const category = zEnum(EXPENSE_CATEGORIES);
+const currency = zEnum(CURRENCIES);
+
+export const createExpenseSchema = z.strictObject({
+  category,
+  amountMinor: amountField,
+  currency,
+  incurredAt: isoDate.transform(startOfDay),
+  description: optionalText(500).optional(),
+  orderId: idField.nullable().optional(),
+  vehicleId: idField.nullable().optional(),
+  driverId: idField.nullable().optional(),
+});
+
+export const updateExpenseSchema = z
+  .strictObject({
+    category: category.optional(),
+    amountMinor: amountField.optional(),
+    currency: currency.optional(),
+    incurredAt: isoDate.transform(startOfDay).optional(),
+    description: optionalText(500).optional(),
+    orderId: idField.nullable().optional(),
+    vehicleId: idField.nullable().optional(),
+    driverId: idField.nullable().optional(),
+  })
+  .refine(hasKeys, { message: "EMPTY_PATCH" });
+
+export type CreateExpenseFields = z.output<typeof createExpenseSchema>;
+export type UpdateExpenseFields = z.output<typeof updateExpenseSchema>;
+
+const listSchema = z.object({
+  category: category.optional(),
+  currency: currency.optional(),
+  source: zEnum(["all", "manual", "linked"] as const).optional(),
+  orderId: idField.optional(),
+  vehicleId: idField.optional(),
+  driverId: idField.optional(),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  q: z.string().trim().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).max(100_000).optional(),
+});
+
+function param(params: URLSearchParams, name: string): string | undefined {
+  const value = params.get(name);
+  return value === null || value === "" ? undefined : value;
+}
+
+export function parseExpenseListParams(params: URLSearchParams): ExpenseListQuery {
+  const parsed = listSchema.parse({
+    category: param(params, "category"),
+    currency: param(params, "currency"),
+    source: param(params, "source"),
+    orderId: param(params, "orderId"),
+    vehicleId: param(params, "vehicleId"),
+    driverId: param(params, "driverId"),
+    from: param(params, "from"),
+    to: param(params, "to"),
+    q: param(params, "q"),
+    limit: param(params, "limit"),
+    offset: param(params, "offset"),
+  });
+  if (parsed.from !== undefined && parsed.to !== undefined && parsed.to < parsed.from) {
+    throw new ApiError(400, "INVALID_RANGE");
+  }
+  return {
+    category: parsed.category ?? null,
+    currency: parsed.currency ?? null,
+    source: parsed.source ?? "all",
+    orderId: parsed.orderId ?? null,
+    vehicleId: parsed.vehicleId ?? null,
+    driverId: parsed.driverId ?? null,
+    from: parsed.from === undefined ? null : startOfDay(parsed.from),
+    to: parsed.to === undefined ? null : endOfDay(parsed.to),
+    q: parsed.q ?? null,
+    limit: parsed.limit ?? 50,
+    offset: parsed.offset ?? 0,
+  };
+}
+
+===== src\server\expenses\service.ts =====
+import type { Currency, ExpenseCategory } from "@prisma/client";
+import { CURRENCIES } from "@/lib/money";
+import { notFound } from "@/server/domain/http";
+import { ApiError } from "@/server/http";
+import type {
+  ExpenseFailure,
+  ExpenseInput,
+  ExpenseListQuery,
+  ExpenseRecord,
+  ExpensesDeps,
+  ExpenseTotalsRow,
+} from "./ports";
+import type { CreateExpenseFields, UpdateExpenseFields } from "./schema";
+
+type Deps = Pick<ExpensesDeps, "expenses" | "now">;
+
+const DAY_MS = 86_400_000;
+
+export interface CategoryTotal {
+  category: ExpenseCategory;
+  totalMinor: bigint;
+  count: number;
+}
+
+/** Totals of one currency. Different currencies stay in separate entries. */
+export interface CurrencyTotals {
+  currency: Currency;
+  totalMinor: bigint;
+  count: number;
+  byCategory: CategoryTotal[];
+}
+
+export function groupTotals(rows: readonly ExpenseTotalsRow[]): CurrencyTotals[] {
+  const byCurrency = new Map<Currency, CurrencyTotals>();
+  for (const row of rows) {
+    let entry = byCurrency.get(row.currency);
+    if (entry === undefined) {
+      entry = { currency: row.currency, totalMinor: 0n, count: 0, byCategory: [] };
+      byCurrency.set(row.currency, entry);
+    }
+    entry.totalMinor += row.totalMinor;
+    entry.count += row.count;
+    entry.byCategory.push({ category: row.category, totalMinor: row.totalMinor, count: row.count });
+  }
+  const order = (currency: Currency): number => CURRENCIES.findIndex((code) => code === currency);
+  return [...byCurrency.values()].sort((a, b) => order(a.currency) - order(b.currency));
+}
+
+export async function listExpenses(deps: Deps, companyId: string, query: ExpenseListQuery) {
+  const [page, rows] = await Promise.all([
+    deps.expenses.list(companyId, query),
+    deps.expenses.totals(companyId, query),
+  ]);
+  return { items: page.items, total: page.total, totals: groupTotals(rows) };
+}
+
+export async function getExpense(deps: Deps, companyId: string, id: string): Promise<ExpenseRecord> {
+  const expense = await deps.expenses.find(companyId, id);
+  if (expense === null) throw notFound();
+  return expense;
+}
+
+function assertAmount(amountMinor: bigint): void {
+  if (amountMinor <= 0n) throw new ApiError(400, "INVALID_AMOUNT");
+}
+
+/** A day typed in any timezone is fine; more than one day ahead of the server clock is not. */
+function assertNotFuture(deps: Deps, incurredAt: Date): void {
+  if (incurredAt.getTime() > deps.now().getTime() + DAY_MS) throw new ApiError(400, "FUTURE_DATE");
+}
+
+async function assertRefs(
+  deps: Deps,
+  companyId: string,
+  refs: { orderId: string | null; vehicleId: string | null; driverId: string | null },
+): Promise<void> {
+  if (refs.orderId === null && refs.vehicleId === null && refs.driverId === null) return;
+  const missing = await deps.expenses.missingRefs(companyId, refs);
+  const first = missing[0];
+  if (first === "order") throw new ApiError(400, "ORDER_NOT_FOUND");
+  if (first === "vehicle") throw new ApiError(400, "VEHICLE_NOT_FOUND");
+  if (first === "driver") throw new ApiError(400, "DRIVER_NOT_FOUND");
+}
+
+function failure(result: ExpenseFailure): ApiError {
+  if (result.reason === "LINKED") return new ApiError(409, "LINKED_EXPENSE", { source: result.source });
+  return notFound();
+}
+
+export async function createExpense(deps: Deps, companyId: string, fields: CreateExpenseFields): Promise<ExpenseRecord> {
+  assertAmount(fields.amountMinor);
+  assertNotFuture(deps, fields.incurredAt);
+  const input: ExpenseInput = {
+    category: fields.category,
+    amountMinor: fields.amountMinor,
+    currency: fields.currency,
+    incurredAt: fields.incurredAt,
+    description: fields.description ?? null,
+    orderId: fields.orderId ?? null,
+    vehicleId: fields.vehicleId ?? null,
+    driverId: fields.driverId ?? null,
+  };
+  await assertRefs(deps, companyId, input);
+  return deps.expenses.create(companyId, input);
+}
+
+export async function updateExpense(
+  deps: Deps,
+  companyId: string,
+  id: string,
+  fields: UpdateExpenseFields,
+): Promise<ExpenseRecord> {
+  const patch: Partial<ExpenseInput> = {};
+  if (fields.category !== undefined) patch.category = fields.category;
+  if (fields.amountMinor !== undefined) {
+    assertAmount(fields.amountMinor);
+    patch.amountMinor = fields.amountMinor;
+  }
+  if (fields.currency !== undefined) patch.currency = fields.currency;
+  if (fields.incurredAt !== undefined) {
+    assertNotFuture(deps, fields.incurredAt);
+    patch.incurredAt = fields.incurredAt;
+  }
+  if (fields.description !== undefined) patch.description = fields.description;
+  if (fields.orderId !== undefined) patch.orderId = fields.orderId;
+  if (fields.vehicleId !== undefined) patch.vehicleId = fields.vehicleId;
+  if (fields.driverId !== undefined) patch.driverId = fields.driverId;
+
+  await assertRefs(deps, companyId, {
+    orderId: patch.orderId ?? null,
+    vehicleId: patch.vehicleId ?? null,
+    driverId: patch.driverId ?? null,
+  });
+  const result = await deps.expenses.update(companyId, id, patch);
+  if (!result.ok) throw failure(result);
+  return result.expense;
+}
+
+export async function deleteExpense(deps: Deps, companyId: string, id: string): Promise<void> {
+  const result = await deps.expenses.delete(companyId, id);
+  if (!result.ok) throw failure(result);
+}
+
+===== src\server\expenses\prisma-repos.ts =====
+import { Prisma, type PrismaClient } from "@prisma/client";
+import type {
+  ExpenseFailure,
+  ExpenseFilter,
+  ExpenseRecord,
+  ExpenseRefName,
+  ExpenseRepo,
+  ExpenseSource,
+} from "./ports";
+
+const include = {
+  order: { select: { number: true } },
+  vehicle: { select: { plate: true } },
+  driver: { select: { fullName: true } },
+  fuelLog: { select: { id: true } },
+  maintenanceRecord: { select: { id: true } },
+} satisfies Prisma.ExpenseInclude;
+
+type Row = Prisma.ExpenseGetPayload<{ include: typeof include }>;
+
+function sourceOf(row: Pick<Row, "fuelLog" | "maintenanceRecord">): ExpenseSource | null {
+  if (row.fuelLog !== null) return "FUEL";
+  if (row.maintenanceRecord !== null) return "MAINTENANCE";
+  return null;
+}
+
+function toRecord(row: Row): ExpenseRecord {
+  return {
+    id: row.id,
+    category: row.category,
+    amountMinor: row.amountMinor,
+    currency: row.currency,
+    incurredAt: row.incurredAt,
+    description: row.description,
+    orderId: row.orderId,
+    orderNumber: row.order === null ? null : row.order.number,
+    vehicleId: row.vehicleId,
+    vehiclePlate: row.vehicle === null ? null : row.vehicle.plate,
+    driverId: row.driverId,
+    driverName: row.driver === null ? null : row.driver.fullName,
+    source: sourceOf(row),
+    createdAt: row.createdAt,
+  };
+}
+
+function whereOf(companyId: string, filter: ExpenseFilter): Prisma.ExpenseWhereInput {
+  const where: Prisma.ExpenseWhereInput = { companyId };
+  if (filter.category !== null) where.category = filter.category;
+  if (filter.currency !== null) where.currency = filter.currency;
+  if (filter.orderId !== null) where.orderId = filter.orderId;
+  if (filter.vehicleId !== null) where.vehicleId = filter.vehicleId;
+  if (filter.driverId !== null) where.driverId = filter.driverId;
+  if (filter.from !== null || filter.to !== null) {
+    where.incurredAt = {
+      ...(filter.from === null ? {} : { gte: filter.from }),
+      ...(filter.to === null ? {} : { lte: filter.to }),
+    };
+  }
+  if (filter.q !== null) where.description = { contains: filter.q, mode: "insensitive" };
+  if (filter.source === "manual") {
+    where.AND = [{ fuelLog: { is: null } }, { maintenanceRecord: { is: null } }];
+  } else if (filter.source === "linked") {
+    where.OR = [{ fuelLog: { isNot: null } }, { maintenanceRecord: { isNot: null } }];
+  }
+  return where;
+}
+
+/** Only rows that no fuel entry or maintenance record owns may be changed here. */
+const manualOnly = { fuelLog: { is: null }, maintenanceRecord: { is: null } } satisfies Prisma.ExpenseWhereInput;
+
+export function createPrismaExpenseRepo(db: PrismaClient): ExpenseRepo {
+  async function whyRefused(companyId: string, id: string): Promise<ExpenseFailure> {
+    const row = await db.expense.findFirst({ where: { id, companyId }, include });
+    if (row === null) return { ok: false, reason: "NOT_FOUND" };
+    const source = sourceOf(row);
+    return source === null ? { ok: false, reason: "NOT_FOUND" } : { ok: false, reason: "LINKED", source };
+  }
+
+  return {
+    async list(companyId, query) {
+      const where = whereOf(companyId, query);
+      const [rows, total] = await db.$transaction([
+        db.expense.findMany({
+          where,
+          include,
+          orderBy: [{ incurredAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+          skip: query.offset,
+          take: query.limit,
+        }),
+        db.expense.count({ where }),
+      ]);
+      return { items: rows.map(toRecord), total };
+    },
+
+    async totals(companyId, filter) {
+      const groups = await db.expense.groupBy({
+        by: ["currency", "category"],
+        where: whereOf(companyId, filter),
+        _sum: { amountMinor: true },
+        _count: { _all: true },
+      });
+      return groups.map((group) => ({
+        currency: group.currency,
+        category: group.category,
+        totalMinor: group._sum.amountMinor ?? 0n,
+        count: group._count._all,
+      }));
+    },
+
+    async find(companyId, id) {
+      const row = await db.expense.findFirst({ where: { id, companyId }, include });
+      return row === null ? null : toRecord(row);
+    },
+
+    async missingRefs(companyId, refs) {
+      const [order, vehicle, driver] = await Promise.all([
+        refs.orderId === null ? 1 : db.order.count({ where: { id: refs.orderId, companyId } }),
+        refs.vehicleId === null ? 1 : db.vehicle.count({ where: { id: refs.vehicleId, companyId } }),
+        refs.driverId === null ? 1 : db.driver.count({ where: { id: refs.driverId, companyId } }),
+      ]);
+      const missing: ExpenseRefName[] = [];
+      if (order === 0) missing.push("order");
+      if (vehicle === 0) missing.push("vehicle");
+      if (driver === 0) missing.push("driver");
+      return missing;
+    },
+
+    async create(companyId, input) {
+      const row = await db.expense.create({ data: { companyId, ...input }, include });
+      return toRecord(row);
+    },
+
+    async update(companyId, id, patch) {
+      const result = await db.expense.updateMany({ where: { id, companyId, ...manualOnly }, data: patch });
+      if (result.count === 0) return whyRefused(companyId, id);
+      const row = await db.expense.findFirst({ where: { id, companyId }, include });
+      return row === null ? { ok: false, reason: "NOT_FOUND" } : { ok: true, expense: toRecord(row) };
+    },
+
+    async delete(companyId, id) {
+      const result = await db.expense.deleteMany({ where: { id, companyId, ...manualOnly } });
+      if (result.count === 0) return whyRefused(companyId, id);
+      return { ok: true };
+    },
+  };
+}

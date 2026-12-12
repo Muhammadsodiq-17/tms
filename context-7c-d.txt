@@ -1,0 +1,583 @@
+﻿
+
+===== tests\helpers\memory.ts =====
+import type { Role, UserStatus } from "@prisma/client";
+import { SESSION_COOKIE } from "@/lib/auth-paths";
+import { buildDefaultPermissionRows } from "@/lib/defaults";
+import { createSessionStore } from "@/server/auth/session";
+import type { EmailMessage } from "@/server/email/provider";
+import { ApiError } from "@/server/http";
+import { createMemoryKv } from "@/server/kv";
+import { createPermissionEngine } from "@/server/permissions/engine";
+import type { AppDeps, AuditEntry, PermissionCell, UserRecord } from "@/server/ports";
+
+export const APP_URL = "http://localhost:3000";
+export const TEST_SECRET = "test-secret-for-hmac-0123456789-abcdef";
+
+export type StoredUser = UserRecord & { inviteTokenHash: string | null };
+
+export interface TestWorld {
+  readonly deps: AppDeps;
+  readonly clock: { value: number };
+  readonly users: Map<string, StoredUser>;
+  readonly permissionCells: Map<string, PermissionCell[]>;
+  readonly auditLog: AuditEntry[];
+  readonly smsOutbox: Array<{ phone: string; code: string }>;
+  readonly smsState: { fail: boolean };
+  readonly emailOutbox: EmailMessage[];
+  readonly provisioned: Array<{ companyId: string; ownerId: string; name: string }>;
+  addCompany(name: string, ownerPhone: string): { companyId: string; ownerId: string };
+  addUser(input: {
+    companyId: string | null;
+    role: Role;
+    phone: string | null;
+    email?: string | null;
+    status?: UserStatus;
+    fullName?: string;
+  }): UserRecord;
+  cookieFor(userId: string): Promise<string>;
+  lastCode(phone: string): string;
+}
+
+function toRecord(user: StoredUser): UserRecord {
+  return {
+    id: user.id,
+    companyId: user.companyId,
+    role: user.role,
+    status: user.status,
+    fullName: user.fullName,
+    phone: user.phone,
+    email: user.email,
+    locale: user.locale,
+    inviteExpiresAt: user.inviteExpiresAt,
+  };
+}
+
+export function createTestWorld(): TestWorld {
+  const clock = { value: Date.UTC(2026, 10, 25, 12, 0, 0) };
+  const now = (): Date => new Date(clock.value);
+  const kv = createMemoryKv(() => clock.value);
+  const users = new Map<string, StoredUser>();
+  const companyNames = new Map<string, string>();
+  const permissionCells = new Map<string, PermissionCell[]>();
+  const auditLog: AuditEntry[] = [];
+  const smsOutbox: Array<{ phone: string; code: string }> = [];
+  const smsState = { fail: false };
+  const emailOutbox: EmailMessage[] = [];
+  const provisioned: Array<{ companyId: string; ownerId: string; name: string }> = [];
+  let counter = 0;
+  const nextId = (prefix: string): string => {
+    counter += 1;
+    return `${prefix}_${counter}`;
+  };
+
+  const requireUser = (id: string): StoredUser => {
+    const user = users.get(id);
+    if (user === undefined) throw new ApiError(404, "NOT_FOUND");
+    return user;
+  };
+  const findWhere = (predicate: (user: StoredUser) => boolean): UserRecord | null => {
+    for (const user of users.values()) if (predicate(user)) return toRecord(user);
+    return null;
+  };
+
+  const userRepo: AppDeps["users"] = {
+    async findById(id) {
+      const user = users.get(id);
+      return user === undefined ? null : toRecord(user);
+    },
+    async findByPhone(phone) {
+      return findWhere((user) => user.phone === phone);
+    },
+    async findByEmail(email) {
+      return findWhere((user) => user.email === email);
+    },
+    async findByInviteTokenHash(tokenHash) {
+      return findWhere((user) => user.inviteTokenHash === tokenHash);
+    },
+    async listByCompany(companyId) {
+      return [...users.values()].filter((user) => user.companyId === companyId).map(toRecord);
+    },
+    async createInvite(input) {
+      for (const user of users.values()) {
+        if (input.phone !== null && user.phone === input.phone) throw new ApiError(409, "PHONE_IN_USE");
+        if (input.email !== null && user.email === input.email) throw new ApiError(409, "EMAIL_IN_USE");
+      }
+      const stored: StoredUser = {
+        id: nextId("user"),
+        companyId: input.companyId,
+        role: input.role,
+        status: "PENDING",
+        fullName: input.fullName,
+        phone: input.phone,
+        email: input.email,
+        locale: "uz",
+        inviteExpiresAt: input.expiresAt,
+        inviteTokenHash: input.tokenHash,
+      };
+      users.set(stored.id, stored);
+      return toRecord(stored);
+    },
+    async refreshInvite(companyId, userId, input) {
+      const user = users.get(userId);
+      if (user === undefined || user.companyId !== companyId || user.status !== "PENDING") {
+        throw new ApiError(409, "INVITE_NOT_REFRESHABLE");
+      }
+      user.role = input.role;
+      user.fullName = input.fullName;
+      user.inviteTokenHash = input.tokenHash;
+      user.inviteExpiresAt = input.expiresAt;
+      return toRecord(user);
+    },
+    async completeLogin(userId, options) {
+      const user = requireUser(userId);
+      if (user.status === "BLOCKED") throw new ApiError(403, "USER_BLOCKED");
+      user.status = "ACTIVE";
+      user.inviteTokenHash = null;
+      user.inviteExpiresAt = null;
+      if (options.phone !== undefined) user.phone = options.phone;
+      return toRecord(user);
+    },
+    async setLocale(userId, locale) {
+      requireUser(userId).locale = locale;
+    },
+  };
+
+  const permissionRepo: AppDeps["permissions"] = {
+    async listByCompany(companyId) {
+      return (permissionCells.get(companyId) ?? []).map((cell) => ({ ...cell }));
+    },
+    async applyChanges(companyId, changes, audit) {
+      const cells = permissionCells.get(companyId) ?? [];
+      for (const change of changes) {
+        const cell = cells.find((c) => c.role === change.role && c.area === change.area && c.action === change.action);
+        if (cell === undefined) cells.push({ ...change });
+        else cell.allowed = change.allowed;
+      }
+      permissionCells.set(companyId, cells);
+      auditLog.push(audit);
+    },
+  };
+
+  const companyRepo: AppDeps["companies"] = {
+    async createWithOwner(input) {
+      for (const user of users.values()) if (user.phone === input.phone) throw new ApiError(409, "PHONE_IN_USE");
+      const companyId = nextId("company");
+      const ownerId = nextId("user");
+      companyNames.set(companyId, input.companyName);
+      permissionCells.set(
+        companyId,
+        buildDefaultPermissionRows(companyId).map(({ role, area, action, allowed }) => ({ role, area, action, allowed })),
+      );
+      const stored: StoredUser = {
+        id: ownerId,
+        companyId,
+        role: "OWNER",
+        status: "ACTIVE",
+        fullName: input.fullName,
+        phone: input.phone,
+        email: null,
+        locale: input.locale,
+        inviteExpiresAt: null,
+        inviteTokenHash: null,
+      };
+      users.set(ownerId, stored);
+      provisioned.push({ companyId, ownerId, name: input.companyName });
+      return { company: { id: companyId, name: input.companyName }, user: toRecord(stored) };
+    },
+    async findById(companyId) {
+      const name = companyNames.get(companyId);
+      return name === undefined ? null : { id: companyId, name, baseCurrency: "UZS" };
+    },
+  };
+
+  const sessions = createSessionStore({ kv, now });
+  const deps: AppDeps = {
+    kv,
+    users: userRepo,
+    companies: companyRepo,
+    permissions: permissionRepo,
+    audit: {
+      async write(entry) {
+        auditLog.push(entry);
+      },
+    },
+    sessions,
+    engine: createPermissionEngine({ kv, repo: permissionRepo }),
+    sms: {
+      name: "stub",
+      async sendOtp(phone, code) {
+        if (smsState.fail) return { ok: false, reason: "TEST_FAILURE" };
+        smsOutbox.push({ phone, code });
+        return { ok: true };
+      },
+    },
+    email: {
+      name: "stub",
+      async send(message) {
+        emailOutbox.push(message);
+        return { ok: true };
+      },
+    },
+    secret: TEST_SECRET,
+    appUrl: APP_URL,
+    isProduction: false,
+    now,
+  };
+
+  return {
+    deps,
+    clock,
+    users,
+    permissionCells,
+    auditLog,
+    smsOutbox,
+    smsState,
+    emailOutbox,
+    provisioned,
+    addCompany(name, ownerPhone) {
+      const companyId = nextId("company");
+      companyNames.set(companyId, name);
+      permissionCells.set(
+        companyId,
+        buildDefaultPermissionRows(companyId).map(({ role, area, action, allowed }) => ({ role, area, action, allowed })),
+      );
+      const owner = this.addUser({ companyId, role: "OWNER", phone: ownerPhone, fullName: `${name} owner` });
+      return { companyId, ownerId: owner.id };
+    },
+    addUser(input) {
+      const stored: StoredUser = {
+        id: nextId("user"),
+        companyId: input.companyId,
+        role: input.role,
+        status: input.status ?? "ACTIVE",
+        fullName: input.fullName ?? `${input.role} user`,
+        phone: input.phone,
+        email: input.email ?? null,
+        locale: "uz",
+        inviteExpiresAt: null,
+        inviteTokenHash: null,
+      };
+      users.set(stored.id, stored);
+      return toRecord(stored);
+    },
+    async cookieFor(userId) {
+      const { token } = await sessions.create(userId);
+      return `${SESSION_COOKIE}=${token}`;
+    },
+    lastCode(phone) {
+      const sent = [...smsOutbox].reverse().find((entry) => entry.phone === phone);
+      if (sent === undefined) throw new Error(`no SMS sent to ${phone}`);
+      return sent.code;
+    },
+  };
+}
+
+export interface RequestOptions {
+  body?: unknown;
+  cookie?: string;
+  ip?: string;
+  origin?: string | null;
+  contentType?: string;
+}
+
+export function jsonRequest(method: string, path: string, options: RequestOptions = {}): Request {
+  const headers = new Headers();
+  if (options.body !== undefined) headers.set("content-type", options.contentType ?? "application/json");
+  if (options.cookie !== undefined) headers.set("cookie", options.cookie);
+  if (options.ip !== undefined) headers.set("x-forwarded-for", options.ip);
+  if (method !== "GET" && options.origin !== null) headers.set("origin", options.origin ?? APP_URL);
+  return new Request(`${APP_URL}${path}`, {
+    method,
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+}
+
+export async function bodyOf(response: Response): Promise<Record<string, unknown>> {
+  return (await response.json()) as Record<string, unknown>;
+}
+
+export function cookieFromResponse(response: Response, name: string): string | null {
+  for (const header of response.headers.getSetCookie()) {
+    if (header.startsWith(`${name}=`)) {
+      const pair = header.split(";")[0] ?? "";
+      return pair.slice(name.length + 1) === "" ? null : pair;
+    }
+  }
+  return null;
+}
+
+===== src\app\(app)\vehicles\page.tsx =====
+import Link from "next/link";
+import { ArchiveButton } from "@/components/app/archive-button";
+import { FormPanel } from "@/components/app/form-panel";
+import {
+  Badge,
+  CARD_CLASS,
+  CardList,
+  EmptyState,
+  FilterBar,
+  ForbiddenNotice,
+  NoResults,
+  PageHeader,
+  PlanUsageBar,
+  SELECT_CLASS,
+} from "@/components/app/ui";
+import { vehicleFields, vehicleInitial } from "@/lib/app-fields";
+import { buildListHref, emptyValues, expiryBadge, localizedName, pickErrorMessages } from "@/lib/app-ui";
+import { appMessages } from "@/lib/i18n/app-messages";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+import { formatPlate } from "@/lib/plate";
+import { canDo, requirePageAccess } from "@/server/domain/page-context";
+import { kindIdFromParams, listQueryFromParams, type PageParams } from "@/server/domain/params";
+import { getPlanUsage } from "@/server/plans/limits";
+import { listVehicles } from "@/server/vehicles/service";
+
+export default async function VehiclesPage({ searchParams }: { searchParams: Promise<PageParams> }) {
+  const access = await requirePageAccess("VEHICLES", "VIEW");
+  const m = appMessages[access.locale];
+  if (!access.allowed) return <ForbiddenNotice messages={m} />;
+
+  const { ctx } = access;
+  const params = await searchParams;
+  const query = { ...listQueryFromParams(params), kindId: kindIdFromParams(params) };
+  const [page, allKinds, canEdit, usage] = await Promise.all([
+    listVehicles(ctx.deps, ctx.companyId, query),
+    ctx.deps.vehicleKinds.list(ctx.companyId, "all"),
+    canDo(ctx, "VEHICLES", "EDIT"),
+    getPlanUsage(ctx.deps.plans, ctx.companyId, ctx.deps.now()).catch(() => null),
+  ]);
+
+  const activeKinds = allKinds.filter((kind) => kind.isActive);
+  const fields = vehicleFields(m, ctx.locale, activeKinds);
+  const errors = pickErrorMessages(m);
+  const labels = { save: m["common.save"], saving: m["common.saving"], cancel: m["common.cancel"] };
+  const filtered = query.q !== null || query.status !== "active" || query.kindId !== null;
+  const canAdd = canEdit && activeKinds.length > 0 && usage?.status !== "EXPIRED" && (usage === null || usage.vehicles.used < usage.vehicles.max);
+  const firstKind = activeKinds[0];
+  const addInitial = { ...emptyValues(fields), kindId: firstKind?.id ?? "" };
+
+  const addPanel = canAdd ? (
+    <FormPanel
+      buttonLabel={m["vehicles.add"]}
+      variant="primary"
+      endpoint="/api/vehicles"
+      method="POST"
+      fields={fields}
+      initial={addInitial}
+      errors={errors}
+      labels={labels}
+      testId="add-vehicle"
+    />
+  ) : null;
+
+  const usageBar =
+    usage === null ? null : (
+      <PlanUsageBar
+        messages={m}
+        used={usage.vehicles.used}
+        max={usage.vehicles.max}
+        status={usage.status}
+        planName={usage.plan.name}
+        trialEndsAt={usage.trialEndsAt === null ? null : usage.trialEndsAt.toISOString().slice(0, 10)}
+      />
+    );
+
+  if (page.total === 0 && !filtered) {
+    return (
+      <>
+        {usageBar}
+        <EmptyState title={m["vehicles.empty.title"]} text={activeKinds.length === 0 ? m["vehicles.noKinds"] : m["vehicles.empty.text"]}>
+          {addPanel}
+        </EmptyState>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader title={m["vehicles.title"]} total={page.total} messages={m} action={addPanel} />
+      {usageBar}
+      <FilterBar action="/vehicles" q={query.q} status={query.status} placeholder={m["vehicles.search.placeholder"]} messages={m}>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["vehicles.filter.kind"]}</span>
+          <select name="kindId" defaultValue={query.kindId ?? ""} data-testid="filter-kind" className={SELECT_CLASS}>
+            <option value="">{m["vehicles.filter.allKinds"]}</option>
+            {allKinds.map((kind) => (
+              <option key={kind.id} value={kind.id}>
+                {localizedName(kind, ctx.locale)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </FilterBar>
+      {page.items.length === 0 ? (
+        <NoResults messages={m} resetHref={buildListHref("/vehicles", {})} />
+      ) : (
+        <CardList>
+          {page.items.map(({ vehicle, expiry }) => {
+            const badge = expiryBadge(m, expiry);
+            return (
+              <li key={vehicle.id} data-testid="vehicle-card" className={CARD_CLASS}>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-2xl font-bold tracking-wide" data-testid="vehicle-plate">
+                      <Link href={`/vehicles/${vehicle.id}`} className="underline-offset-4 hover:underline">{formatPlate(vehicle.plate)}</Link>
+                    </p>
+                    <p className="text-sm text-muted">{localizedName(vehicle.kind, ctx.locale)}</p>
+                  </div>
+                  {vehicle.isActive ? null : <Badge tone="muted">{m["common.status.archived"]}</Badge>}
+                </div>
+                <p className="text-sm">
+                  {[vehicle.make, vehicle.model, vehicle.year === null ? null : String(vehicle.year)]
+                    .filter((part): part is string => part !== null)
+                    .join(" ")}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Badge tone="muted">{fillTemplate(m["vehicles.capacity"], { kg: vehicle.capacityKg })}</Badge>
+                  {vehicle.gpsDeviceId === null ? null : <Badge tone="muted">GPS · {vehicle.gpsDeviceId}</Badge>}
+                  {badge === null ? null : (
+                    <Badge tone={badge.tone} testId="expiry-badge">
+                      {badge.text}
+                    </Badge>
+                  )}
+                </div>
+                {canEdit ? (
+                  <div className="flex flex-wrap items-start gap-4">
+                    <FormPanel
+                      buttonLabel={m["common.edit"]}
+                      variant="link"
+                      endpoint={`/api/vehicles/${vehicle.id}`}
+                      method="PATCH"
+                      fields={fields}
+                      initial={vehicleInitial(vehicle)}
+                      errors={errors}
+                      labels={labels}
+                      testId={`edit-vehicle-${vehicle.id}`}
+                    />
+                    <ArchiveButton
+                      endpoint={`/api/vehicles/${vehicle.id}`}
+                      isActive={vehicle.isActive}
+                      archiveLabel={m["common.archive"]}
+                      restoreLabel={m["common.restore"]}
+                      errors={errors}
+                      testId={`vehicle-${vehicle.id}`}
+                    />
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </CardList>
+      )}
+    </>
+  );
+}
+
+===== src\lib\auth-paths.test.ts =====
+import { describe, expect, it } from "vitest";
+import { DEFAULT_AFTER_LOGIN_PATH, isProtectedPath, safeNextPath } from "./auth-paths";
+
+describe("isProtectedPath", () => {
+  it.each(["/dashboard", "/dashboard/x", "/orders/123", "/settings/permissions", "/settings/billing", "/superadmin"])(
+    "protects %s",
+    (path) => expect(isProtectedPath(path)).toBe(true),
+  );
+
+  it.each(["/", "/login", "/track/abc", "/verify/abc", "/api/auth/me", "/ordersx", "/dashboards"])(
+    "leaves %s public",
+    (path) => expect(isProtectedPath(path)).toBe(false),
+  );
+});
+
+describe("safeNextPath", () => {
+  it("keeps safe relative paths", () => {
+    expect(safeNextPath("/orders/5?tab=1")).toBe("/orders/5?tab=1");
+  });
+
+  it.each([null, undefined, "", "orders", "//evil.example", "https://evil.example", "/\\evil", "/api/auth/me", "/a\nb"])(
+    "falls back for %j",
+    (value) => expect(safeNextPath(value)).toBe(DEFAULT_AFTER_LOGIN_PATH),
+  );
+
+  it("rejects very long paths", () => {
+    expect(safeNextPath(`/${"a".repeat(400)}`)).toBe(DEFAULT_AFTER_LOGIN_PATH);
+  });
+});
+
+===== app-messages: keys =====
+219: "apiError.VEHICLE_NOT_FOUND": "Transport topilmadi.",
+220: "apiError.DRIVER_NOT_FOUND": "Haydovchi topilmadi.",
+222: "apiError.FUTURE_DATE": "Sana kelajakda bo'lishi mumkin emas.",
+227: "apiError.INVALID_AMOUNT": "Summa noto'g'ri kiritilgan.",
+452: "apiError.VEHICLE_NOT_FOUND": "Транспорт не найден.",
+453: "apiError.DRIVER_NOT_FOUND": "Водитель не найден.",
+455: "apiError.FUTURE_DATE": "Дата не может быть в будущем.",
+460: "apiError.INVALID_AMOUNT": "Сумма введена неверно.",
+683: "apiError.VEHICLE_NOT_FOUND": "Vehicle not found.",
+684: "apiError.DRIVER_NOT_FOUND": "Driver not found.",
+686: "apiError.FUTURE_DATE": "The date cannot be in the future.",
+691: "apiError.INVALID_AMOUNT": "The amount is not valid.",
+
+===== app-messages: last 60 lines =====
+  "inventory.empty.title": "Your stock is empty",
+  "inventory.empty.text": "Add your first item, then record what comes in and goes out.",
+  "inventory.search.placeholder": "SKU, name, location…",
+  "inventory.field.sku": "SKU",
+  "inventory.field.name": "Name",
+  "inventory.field.unit": "Unit",
+  "inventory.field.minQuantity": "Minimum stock",
+  "inventory.field.unitCost": "Unit cost",
+  "inventory.field.currency": "Currency",
+  "inventory.field.location": "Location",
+  "inventory.quantity": "{count} {unit}",
+  "inventory.lowStock": "Low stock",
+  "inventory.lowOnly": "Low stock only",
+  "inventory.move": "Record movement",
+  "inventory.field.type": "Movement type",
+  "inventory.field.quantity": "Quantity (may be negative for an adjustment)",
+  "inventory.field.note": "Note",
+  "inventory.field.vehicle": "Vehicle",
+  "inventory.field.occurredAt": "Date",
+  "inventory.movement.IN": "In",
+  "inventory.movement.OUT": "Out",
+  "inventory.movement.ADJUSTMENT": "Adjustment",
+  "inventory.history": "Movement history",
+  "inventory.history.empty": "No movements yet.",
+  "routing.title": "Route planner",
+  "routing.intro": "Enter a start point and stops. The order is built by always going to the nearest stop.",
+  "routing.start": "Start point",
+  "routing.stops": "Stops",
+  "routing.field.name": "Name",
+  "routing.field.lat": "Latitude",
+  "routing.field.lng": "Longitude",
+  "routing.addStop": "Add stop",
+  "routing.removeStop": "Remove",
+  "routing.calculate": "Calculate order",
+  "routing.calculating": "Calculating…",
+  "routing.result": "Suggested order",
+  "routing.total": "Total: {km} km",
+  "routing.leg": "{km} km",
+  "routing.estimate": "Distances are estimates, not measured along real roads.",
+  "addon.title": "This feature is not in your plan",
+  "addon.inventory": "Add the Inventory add-on to keep track of stock.",
+  "addon.routing": "Add the Routing add-on to plan routes.",
+  "apiError.ADDON_REQUIRED": "This feature is not in your plan.",
+  "apiError.VEHICLE_NOT_ASSIGNED": "This vehicle is not assigned to you.",
+  "apiError.VEHICLE_NOT_FOUND": "Vehicle not found.",
+  "apiError.DRIVER_NOT_FOUND": "Driver not found.",
+  "apiError.ODOMETER_CONFLICT": "The odometer reading conflicts with other records.",
+  "apiError.FUTURE_DATE": "The date cannot be in the future.",
+  "apiError.SKU_IN_USE": "This SKU already exists.",
+  "apiError.INSUFFICIENT_STOCK": "There is not enough stock.",
+  "apiError.QUANTITY_TOO_LARGE": "The quantity is too large.",
+  "apiError.ITEM_ARCHIVED": "This item is archived.",
+  "apiError.INVALID_AMOUNT": "The amount is not valid.",
+  "apiError.NO_STOPS": "Add at least one stop.",
+  "apiError.TOO_MANY_STOPS": "Too many stops: the maximum is {max}.",
+  "apiError.DUPLICATE_STOP": "Some stops are repeated.",
+  "apiError.INVALID_POINT": "The coordinates are not valid.",
+};
+
+export const appMessages: Readonly<Record<AppLocale, Readonly<Record<AppMessageKey, string>>>> = { uz, ru, en };

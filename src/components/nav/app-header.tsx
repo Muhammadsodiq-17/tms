@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { LogoutButton } from "@/components/app/logout-button";
 import { NavLinks } from "@/components/app/nav-links";
+import { CurrencySwitcher } from "@/components/nav/currency-switcher";
 import { LocaleSwitcher } from "@/components/locale-switcher";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { toneClass } from "@/lib/app-ui";
@@ -94,6 +95,9 @@ export function AppHeader({ locale, shell }: { locale: AppLocale; shell: ShellDa
         )}
 
         <div className="flex w-full flex-wrap items-center justify-end gap-2">
+          {shell?.currency ? (
+            <CurrencySwitcher current={shell.currency} label={m["shell.currency"]} errorText={m["shell.currencyError"]} />
+          ) : null}
           <LocaleSwitcher
             current={locale}
             groupLabel={t("locale.group")}

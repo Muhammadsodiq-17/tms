@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { requireCompany } from "@/server/auth/guards";
 import { getDeps } from "@/server/deps";
 import { ApiError } from "@/server/http";
+import { handleGetPreferences, type Preferences } from "@/server/me/handlers";
 import type { AreaGrants } from "@/server/permissions/engine";
 import { getBillingDeps } from "@/server/plans/billing-deps";
 import { handleGetSubscription } from "@/server/plans/billing-handlers";
@@ -52,6 +53,7 @@ export interface ShellData {
   usage: { used: number; max: number } | null;
   unread: number;
   notifications: Array<{ id: string; title: string; body: string }>;
+  currency: Preferences["currencyView"] | null;
 }
 
 /** Null for anonymous, blocked or company-less users: the header then has no menu. */
@@ -70,7 +72,7 @@ export async function loadShell(): Promise<ShellData | null> {
   const grants = await deps.engine.grantsFor(companyId, user.role);
   const unreadWhere = { companyId, userId: user.id, channel: "IN_APP" as const, readAt: null };
 
-  const [groups, state, subscription, profile, unread, notifications] = await Promise.all([
+  const [groups, state, subscription, profile, unread, notifications, currency] = await Promise.all([
     resolveMenu({
       can: async (id) => canSee(id, user.role, grants),
       has: (feature) => hasFeature(companyId, feature),
@@ -85,6 +87,7 @@ export async function loadShell(): Promise<ShellData | null> {
       take: 5,
       select: { id: true, title: true, body: true },
     }),
+    loadCurrency(request),
   ]);
 
   return {
@@ -95,7 +98,13 @@ export async function loadShell(): Promise<ShellData | null> {
     usage: subscription?.usage?.vehicles ?? null,
     unread,
     notifications,
+    currency,
   };
+}
+
+async function loadCurrency(request: Request): Promise<Preferences["currencyView"] | null> {
+  const response = await handleGetPreferences(request, getDeps());
+  return response.ok ? ((await response.json()) as { preferences: Preferences }).preferences.currencyView : null;
 }
 
 /** Reuses the billing API logic, including its own permission check. */

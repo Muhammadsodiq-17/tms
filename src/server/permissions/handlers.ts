@@ -4,6 +4,7 @@ import { requireOwner } from "@/server/auth/guards";
 import { ApiError, assertSameOrigin, getRequestMeta, handle, jsonResponse, readJson, zEnum } from "@/server/http";
 import type { AppDeps, AuditJson, PermissionCell } from "@/server/ports";
 import { PERMISSION_ACTIONS, PERMISSION_AREAS, TENANT_ROLES } from "./defaults";
+import { requireWritable } from "@/server/plans/writable";
 
 const MAX_CHANGES = TENANT_ROLES.length * PERMISSION_AREAS.length * PERMISSION_ACTIONS.length;
 
@@ -49,6 +50,7 @@ export function handleUpdatePermissions(request: Request, deps: AppDeps): Promis
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requireOwner(request, deps);
+    await requireWritable(request, deps, ctx);
     const body = await readJson(request, updateSchema);
 
     const seen = new Set<string>();

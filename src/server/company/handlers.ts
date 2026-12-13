@@ -16,6 +16,7 @@ import {
   zEnum,
 } from "@/server/http";
 import type { AppDeps, UserRecord } from "@/server/ports";
+import { requireWritable } from "@/server/plans/writable";
 
 export const INVITABLE_ROLES = ["MANAGER", "DISPATCHER", "ACCOUNTANT", "STAFF", "DRIVER"] as const;
 export const INVITE_TTL_DAYS = 7;
@@ -108,6 +109,7 @@ export function handleInviteUser(request: Request, deps: AppDeps): Promise<Respo
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requireOwner(request, deps);
+    await requireWritable(request, deps, ctx);
     const body = await readJson(request, inviteSchema);
 
     const limit = await consumeRateLimit(deps.kv, `rl:invite:company:${ctx.companyId}`, INVITE_POLICY);

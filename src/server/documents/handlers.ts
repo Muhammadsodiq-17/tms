@@ -9,6 +9,7 @@ import {
   type DocumentView, type OrderPdfKind,
 } from "./service";
 import { lookupPublicView } from "./verify";
+import { requireWritable } from "@/server/plans/writable";
 
 /** Room for the multipart envelope around a file of MAX_UPLOAD_BYTES. */
 const ENVELOPE_BYTES = 256 * 1024;
@@ -52,6 +53,7 @@ export async function requireDocsViewer(request: Request, deps: DocumentsDeps): 
 /** DOCUMENTS EDIT or DELETE, and never a driver, whatever the matrix says. */
 async function requireDocsStaff(request: Request, deps: DocumentsDeps, action: "EDIT" | "DELETE"): Promise<DocumentsActor> {
   const ctx = await requirePermission("DOCUMENTS", action)(request, deps);
+  await requireWritable(request, deps, ctx);
   if (ctx.role === "DRIVER") throw new ApiError(403, "FORBIDDEN");
   return resolveActor(deps, ctx);
 }

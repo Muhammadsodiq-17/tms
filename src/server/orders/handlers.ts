@@ -88,6 +88,7 @@ export async function requireOrdersEditor(request: Request, deps: OrdersDeps): P
 /** Status changes: ORDERS EDIT for staff; drivers need only ORDERS VIEW and are limited to their own orders and targets. */
 async function requireStatusMover(request: Request, deps: OrdersDeps): Promise<OrdersActor> {
   const ctx = await requirePermission("ORDERS", "VIEW")(request, deps);
+  await requireWritable(request, deps, ctx);
   if (ctx.role !== "DRIVER" && !(await deps.engine.can(ctx.companyId, ctx.role, "ORDERS", "EDIT"))) {
     throw new ApiError(403, "FORBIDDEN");
   }

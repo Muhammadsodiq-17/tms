@@ -3,6 +3,7 @@ import { requireOwner, requirePermission, type AuthContext } from "@/server/auth
 import { hashToken, newToken } from "@/server/auth/session";
 import { ApiError, assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
 import type { GpsDeps, KeyRecord, NewKey } from "./ports";
+import { requireWritable } from "@/server/plans/writable";
 
 export const API_KEY_PATTERN = /^gps_[A-Za-z0-9_-]{43}$/;
 
@@ -48,6 +49,7 @@ export function handleKeyAction(request: Request, deps: GpsDeps): Promise<Respon
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requireOwner(request, deps);
+    await requireWritable(request, deps, ctx);
     const { action } = await readJson(request, actionSchema);
 
     if (action === "revoke") {

@@ -38,7 +38,7 @@ export const MENU_ITEMS: readonly MenuItem[] = [
   { id: "payments", group: "finance", href: "/payments", available: true },
   { id: "expenses", group: "finance", href: "/expenses", available: true },
   { id: "payroll", group: "finance", href: "/payroll", available: false },
-  { id: "calculator", group: "finance", href: "/calculator", available: false },
+  { id: "calculator", group: "finance", href: "/calculator", available: true },
   { id: "reports", group: "advanced", href: "/reports", available: false, feature: "analytics" },
   { id: "routing", group: "advanced", href: "/routing", available: true, feature: "routing" },
   { id: "company", group: "advanced", href: "/company", available: false },

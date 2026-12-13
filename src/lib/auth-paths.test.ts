@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_AFTER_LOGIN_PATH, isProtectedPath, safeNextPath } from "./auth-paths";
 
 describe("isProtectedPath", () => {
-  it.each(["/dashboard", "/dashboard/x", "/orders/123", "/expenses", "/expenses/abc", "/settings/permissions", "/settings/billing", "/superadmin"])(
+  it.each(["/dashboard", "/dashboard/x", "/orders/123", "/expenses", "/expenses/abc", "/settings/permissions", "/settings/billing", "/superadmin", "/calculator", "/calculator/x"])(
     "protects %s",
     (path) => expect(isProtectedPath(path)).toBe(true),
   );

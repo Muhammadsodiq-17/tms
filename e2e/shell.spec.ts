@@ -111,4 +111,31 @@ test.describe("app shell for the demo owner", () => {
     await expect(page).toHaveURL(/\/clients$/);
     await expect(sheet).toBeHidden();
   });
+
+  test("opens the help sheet with tips for the current page", async ({ page, context, baseURL }) => {
+    await signIn(context, baseURL);
+    await page.goto("/clients");
+    const help = page.getByTestId("help-sheet");
+    await expect(help).toBeHidden();
+    await page.getByTestId("help-button").click();
+    await expect(help).toHaveAttribute("data-topic", "clients");
+    await expect(help.getByRole("listitem")).toHaveCount(2);
+  });
+
+  test("keeps the floating add button above the bottom nav", async ({ page, context, baseURL }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(context, baseURL);
+    expect((await page.request.post("/api/tour", { data: { action: "dismiss" } })).ok()).toBe(true);
+    await page.goto("/orders?type=INTERNATIONAL");
+
+    const fab = page.getByTestId("orders-add");
+    await expect(fab).toHaveCount(1);
+    const button = await fab.boundingBox();
+    const nav = await page.getByTestId("bottom-nav").boundingBox();
+    if (button === null || nav === null) throw new Error("missing layout box");
+    expect(button.y + button.height).toBeLessThanOrEqual(nav.y);
+
+    await fab.click();
+    await expect(page).toHaveURL(/\/orders\/new$/);
+  });
 });

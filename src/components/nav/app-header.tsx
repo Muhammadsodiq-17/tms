@@ -2,6 +2,7 @@ import Link from "next/link";
 import { LogoutButton } from "@/components/app/logout-button";
 import { NavLinks } from "@/components/app/nav-links";
 import { CurrencySwitcher } from "@/components/nav/currency-switcher";
+import { HelpSheet } from "@/components/ui/help-sheet";
 import { LocaleSwitcher } from "@/components/locale-switcher";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { toneClass } from "@/lib/app-ui";
@@ -65,6 +66,22 @@ export function AppHeader({ locale, shell }: { locale: AppLocale; shell: ShellDa
                 🚚 {shell.usage.used}/{shell.usage.max}
               </Link>
             )}
+            <HelpSheet
+              openLabel={m["help.open"]}
+              title={m["help.title"]}
+              closeLabel={m["shell.close"]}
+              tips={{
+                dashboard: [m["help.tip.dashboard.1"], m["help.tip.dashboard.2"]],
+                orders: [m["help.tip.orders.1"], m["help.tip.orders.2"]],
+                clients: [m["help.tip.clients.1"], m["help.tip.clients.2"]],
+                vehicles: [m["help.tip.vehicles.1"], m["help.tip.vehicles.2"]],
+                drivers: [m["help.tip.drivers.1"], m["help.tip.drivers.2"]],
+                documents: [m["help.tip.documents.1"], m["help.tip.documents.2"]],
+                finance: [m["help.tip.finance.1"], m["help.tip.finance.2"]],
+                company: [m["help.tip.company.1"], m["help.tip.company.2"]],
+                general: [m["help.tip.general.1"], m["help.tip.general.2"]],
+              }}
+            />
             <button type="button" popoverTarget="bell-panel" aria-label={m["shell.notifications"]} data-testid="bell" className={PILL}>
               🔔{shell.unread > 0 ? <span data-testid="unread-count">{shell.unread}</span> : null}
             </button>

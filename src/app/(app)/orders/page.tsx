@@ -4,6 +4,7 @@ import { ORDER_STATUS_KEYS, buildListHref, orderTone } from "@/lib/app-ui";
 import { appMessages } from "@/lib/i18n/app-messages";
 import { fillTemplate } from "@/lib/i18n/auth-messages";
 import { orderMessages } from "@/lib/i18n/order-messages";
+import { Fab } from "@/components/ui/fab";
 import { formatMoney } from "@/lib/money";
 import { formatLocal } from "@/lib/order-ui";
 import type { PageParams } from "@/server/domain/params";
@@ -158,15 +159,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       )}
 
       {canCreate ? (
-        <Link
-          href="/orders/new"
-          data-testid="orders-add"
-          aria-label={o["orders.add"]}
-          title={o["orders.add"]}
-          className="fixed bottom-6 right-6 z-30 grid h-14 w-14 place-items-center rounded-full bg-accent text-3xl font-bold text-accent-ink shadow-lg hover:brightness-95"
-        >
-          <span aria-hidden="true">+</span>
-        </Link>
+        <Fab href="/orders/new" label={o["orders.add"]} testId="orders-add" />
       ) : null}
       <p className="sr-only">{fillTemplate(m["common.total"], { count: page.total })}</p>
     </>

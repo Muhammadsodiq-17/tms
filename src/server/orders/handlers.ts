@@ -1,3 +1,4 @@
+import { recordAudit } from "@/server/audit/log";
 import { minorToJson } from "@/lib/money";
 import { requirePermission, type AuthContext } from "@/server/auth/guards";
 import { parseId } from "@/server/domain/http";
@@ -137,10 +138,12 @@ export function handleChangeStatus(request: Request, deps: OrdersDeps, id: strin
     const actor = await requireStatusMover(request, deps);
     const recordId = parseId(id);
     const body = await readJson(request, statusSchema);
+    const previous = await deps.orders.find(actor.companyId, recordId);
     const order =
       body.status === "CANCELLED"
         ? await cancelOrder(deps, actor, recordId, body.reason ?? null)
         : await changeStatus(deps, actor, recordId, body.status, { note: body.note ?? null });
+    await recordAudit(request, deps, { companyId: actor.companyId, actorId: actor.userId, actorRole: null, action: body.status === "CANCELLED" ? "orders.cancel" : "orders.status", entityType: "Order", entityId: recordId, before: { status: previous?.status ?? null }, after: { status: order.status, reason: body.status === "CANCELLED" ? (body.reason ?? null) : null } });
     return jsonResponse({ order: orderJson(order, deps.now()) });
   });
 }
@@ -151,7 +154,10 @@ export function handleAssignOrder(request: Request, deps: OrdersDeps, id: string
     const actor = await requireOrdersEditor(request, deps);
     const recordId = parseId(id);
     const body = await readJson(request, assignSchema);
-    return jsonResponse({ order: orderJson(await assignOrder(deps, actor, recordId, body), deps.now()) });
+    const previous = await deps.orders.find(actor.companyId, recordId);
+    const order = await assignOrder(deps, actor, recordId, body);
+    await recordAudit(request, deps, { companyId: actor.companyId, actorId: actor.userId, actorRole: null, action: previous?.status === "ASSIGNED" ? "orders.reassign" : "orders.assign", entityType: "Order", entityId: recordId, before: { vehicleId: previous?.vehicleId ?? null, driverId: previous?.driverId ?? null }, after: { vehicleId: body.vehicleId, driverId: body.driverId } });
+    return jsonResponse({ order: orderJson(order, deps.now()) });
   });
 }
 

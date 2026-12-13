@@ -5,6 +5,7 @@ import { assertSameOrigin, getRequestMeta, handle, jsonResponse, readJson } from
 import { createCategory, deleteCategory, listCategories, updateCategory } from "./categories";
 import { loadMatrix, resetRules, updateRules, type MatrixView } from "./rules";
 import { createCategorySchema, updateCategorySchema, updateRulesSchema } from "./schema";
+import { requireWritable } from "@/server/plans/writable";
 
 const categoryJson = (category: CategoryRecord) => ({
   id: category.id,
@@ -42,6 +43,7 @@ export function handleUpdateRules(request: Request, deps: ComplianceDeps): Promi
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("SETTINGS", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     const body = await readJson(request, updateRulesSchema);
     const actor = actorOf(ctx, request);
     const result = "reset" in body ? await resetRules(deps, actor) : await updateRules(deps, actor, body.changes);
@@ -61,6 +63,7 @@ export function handleCreateCategory(request: Request, deps: ComplianceDeps): Pr
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("SETTINGS", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     const body = await readJson(request, createCategorySchema);
     const category = await createCategory(deps, ctx.companyId, body);
     await deps.audit.write({
@@ -81,6 +84,7 @@ export function handleUpdateCategory(request: Request, deps: ComplianceDeps, id:
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("SETTINGS", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     const recordId = parseId(id);
     const patch = await readJson(request, updateCategorySchema);
     const category = await updateCategory(deps, ctx.companyId, recordId, patch);
@@ -102,6 +106,7 @@ export function handleDeleteCategory(request: Request, deps: ComplianceDeps, id:
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("SETTINGS", "DELETE")(request, deps);
+    await requireWritable(request, deps, ctx);
     const recordId = parseId(id);
     await deleteCategory(deps, ctx.companyId, recordId);
     await deps.audit.write({

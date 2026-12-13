@@ -4,6 +4,7 @@ import { requirePermission } from "@/server/auth/guards";
 import { ApiError, assertSameOrigin, handle, jsonResponse, readJson, zEnum } from "@/server/http";
 import type { CurrencyDeps, HistoryQuery, HistoryRecord, RateRecord } from "./ports";
 import { listHistory, listRates, setRate } from "./rates";
+import { requireWritable } from "@/server/plans/writable";
 
 const rateBody = z.object({
   currency: zEnum(CURRENCIES),
@@ -71,6 +72,7 @@ export function handleSetRate(request: Request, deps: CurrencyDeps): Promise<Res
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("FINANCE", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     const body = await readJson(request, rateBody);
     const result = await setRate(
       deps,

@@ -4,6 +4,7 @@ import { ApiError, assertSameOrigin, handle, jsonResponse, readJson } from "@/se
 import { createMapProvider } from "@/server/maps/provider";
 import { deviceIdSchema } from "./ingest-handler";
 import type { GpsDeps } from "./ports";
+import { requireWritable } from "@/server/plans/writable";
 
 const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const deviceBody = z.object({ deviceId: deviceIdSchema.nullable() });
@@ -23,6 +24,7 @@ export function handleSetDevice(request: Request, deps: GpsDeps, vehicleId: stri
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("VEHICLES", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     if (ctx.role === "DRIVER") throw new ApiError(403, "FORBIDDEN");
     const id = idSchema.safeParse(vehicleId);
     if (!id.success) throw new ApiError(404, "NOT_FOUND");

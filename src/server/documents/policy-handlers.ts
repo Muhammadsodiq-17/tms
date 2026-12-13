@@ -3,6 +3,7 @@ import { requirePermission } from "@/server/auth/guards";
 import type { ComplianceDeps } from "@/server/compliance/ports";
 import { assertSameOrigin, getRequestMeta, handle, jsonResponse, readJson } from "@/server/http";
 import { REQUIRABLE_TYPES, loadPolicy, updatePolicy, updatePolicySchema } from "./policy";
+import { requireWritable } from "@/server/plans/writable";
 
 export function handleGetPolicy(request: Request, deps: ComplianceDeps): Promise<Response> {
   return handle(async () => {
@@ -19,6 +20,7 @@ export function handleUpdatePolicy(request: Request, deps: ComplianceDeps): Prom
   return handle(async () => {
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requirePermission("SETTINGS", "EDIT")(request, deps);
+    await requireWritable(request, deps, ctx);
     const patch = await readJson(request, updatePolicySchema);
     const policy = await updatePolicy(
       deps,

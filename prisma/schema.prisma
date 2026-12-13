@@ -932,9 +932,9 @@ model RateCard {
   updatedAt          DateTime  @updatedAt
 
   company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  client        Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  cargoCategory CargoCategory? @relation(fields: [cargoCategoryId], references: [id], onDelete: SetNull)
-  vehicleKind   VehicleKind?   @relation(fields: [vehicleKindId], references: [id], onDelete: SetNull)
+  client        Client?        @relation(fields: [clientId], references: [id], onDelete: NoAction)
+  cargoCategory CargoCategory? @relation(fields: [cargoCategoryId], references: [id], onDelete: NoAction)
+  vehicleKind   VehicleKind?   @relation(fields: [vehicleKindId], references: [id], onDelete: NoAction)
 
   @@index([companyId, originCity, destinationCity])
   @@index([companyId, isActive])

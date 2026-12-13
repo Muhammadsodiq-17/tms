@@ -1,6 +1,59 @@
-﻿
+enum Currency {
+  UZS
+  USD
+  EUR
+  RUB
+}
 
-===== model CargoCategory =====
+model Client {
+  id            String   @id @default(cuid())
+  companyId     String
+  name          String
+  legalName     String?
+  tin           String?
+  contactPerson String?
+  phone         String?
+  email         String?
+  address       String?
+  city          String?
+  country       String   @default("UZ")
+  notes         String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  orders    Order[]
+  invoices  Invoice[]
+  documents Document[]
+  rateCards RateCard[]
+
+  @@unique([companyId, tin])
+  @@index([companyId, name])
+  @@index([companyId, isActive])
+}
+
+model VehicleKind {
+  id        String   @id @default(cuid())
+  companyId String
+  code      String
+  name      String
+  nameRu    String?
+  nameEn    String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vehicles          Vehicle[]
+  cargoVehicleRules CargoVehicleRule[]
+  rateCards         RateCard[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
 model CargoCategory {
   id             String   @id @default(cuid())
   companyId      String
@@ -23,48 +76,122 @@ model CargoCategory {
   @@index([companyId, isActive])
 }
 
-===== model CargoVehicleRule =====
-model CargoVehicleRule {
-  id              String   @id @default(cuid())
-  companyId       String
-  cargoCategoryId String
-  vehicleKindId   String
-  allowed         Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+model Order {
+  id                 String      @id @default(cuid())
+  companyId          String
+  number             String
+  type               OrderType
+  status             OrderStatus @default(NEW)
+  clientId           String
+  vehicleId          String?
+  driverId           String?
+  cargoCategoryId    String
+  cargoDescription   String
+  weightKg           Int
+  volumeM3           Decimal?    @db.Decimal(10, 2)
+  priceMinor         BigInt
+  currency           Currency
+  originCountry      String      @default("UZ")
+  originCity         String
+  originAddress      String?
+  originLat          Float?
+  originLng          Float?
+  destinationCountry String      @default("UZ")
+  destinationCity    String
+  destinationAddress String?
+  destinationLat     Float?
+  destinationLng     Float?
+  plannedPickupAt    DateTime
+  plannedDeliveryAt  DateTime
+  actualPickupAt     DateTime?
+  actualDeliveryAt   DateTime?
+  borderCrossing     String? // INTERNATIONAL only (validated in service)
+  customsNotes       String? // INTERNATIONAL only
+  cmrNumber          String? // INTERNATIONAL only
+  notes              String?
+  cancelledAt        DateTime?
+  cancelReason       String?
+  createdById        String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
 
-  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  cargoCategory CargoCategory @relation(fields: [cargoCategoryId], references: [id], onDelete: Cascade)
-  vehicleKind   VehicleKind   @relation(fields: [vehicleKindId], references: [id], onDelete: Cascade)
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client        Client         @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  vehicle       Vehicle?       @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver        Driver?        @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  cargoCategory CargoCategory  @relation(fields: [cargoCategoryId], references: [id], onDelete: Restrict)
+  createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  events        OrderEvent[]
+  documents     Document[]
+  expenses      Expense[]
+  fuelLogs      FuelLog[]
+  invoiceItems  InvoiceItem[]
+  trackingLinks TrackingLink[]
+  routePlans    RoutePlan[]
 
-  @@unique([cargoCategoryId, vehicleKindId])
-  @@index([companyId, cargoCategoryId])
-  @@index([companyId, vehicleKindId])
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([companyId, type])
+  @@index([companyId, clientId])
+  @@index([companyId, driverId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, plannedPickupAt])
+  @@index([companyId, cmrNumber])
 }
 
-===== model VehicleKind =====
-model VehicleKind {
-  id        String   @id @default(cuid())
-  companyId String
-  code      String
-  name      String
-  nameRu    String?
-  nameEn    String?
-  sortOrder Int      @default(0)
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+model Expense {
+  id          String          @id @default(cuid())
+  companyId   String
+  category    ExpenseCategory
+  amountMinor BigInt
+  currency    Currency
+  incurredAt  DateTime
+  description String?
+  receiptKey  String?
+  orderId     String?
+  vehicleId   String?
+  driverId    String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
 
   company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  vehicles          Vehicle[]
-  cargoVehicleRules CargoVehicleRule[]
-  rateCards         RateCard[]
+  order             Order?             @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  vehicle           Vehicle?           @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver            Driver?            @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  fuelLog           FuelLog?
+  maintenanceRecord MaintenanceRecord?
 
-  @@unique([companyId, code])
-  @@index([companyId, isActive])
+  @@index([companyId, incurredAt])
+  @@index([companyId, category])
+  @@index([companyId, orderId])
+  @@index([companyId, vehicleId])
+  @@index([companyId, driverId])
 }
 
-===== model RateCard =====
+model PayrollEntry {
+  id              String    @id @default(cuid())
+  companyId       String
+  driverId        String
+  periodStart     DateTime
+  periodEnd       DateTime
+  currency        Currency
+  basePayMinor    BigInt
+  tripCount       Int       @default(0)
+  perTripPayMinor BigInt    @default(0) // rate per trip
+  deductionsMinor BigInt    @default(0)
+  netPayMinor     BigInt // snapshot: base + tripCount * perTrip - deductions
+  paidAt          DateTime?
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  driver  Driver  @relation(fields: [driverId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, driverId, periodStart, periodEnd])
+  @@index([companyId, periodStart])
+}
+
 model RateCard {
   id                 String    @id @default(cuid())
   companyId          String
@@ -96,89 +223,3 @@ model RateCard {
   @@index([companyId, isActive])
 }
 
-===== src\server\compliance\ports.ts =====
-import type { DocumentMode, DocumentType, Role } from "@prisma/client";
-import type { ActiveFilter, DeleteResult, DomainDeps } from "@/server/domain/ports";
-import type { AuditEntry, AuditRepo } from "@/server/ports";
-
-export interface Actor {
-  companyId: string;
-  userId: string;
-  role: Role;
-  ip: string | null;
-  userAgent: string | null;
-}
-
-// ───── Cargo categories and compatibility rules ─────
-export interface CategoryRecord {
-  id: string;
-  companyId: string;
-  code: string;
-  name: string;
-  nameRu: string | null;
-  nameEn: string | null;
-  isUnrestricted: boolean;
-  sortOrder: number;
-  isActive: boolean;
-}
-export type CategoryInput = Omit<CategoryRecord, "id" | "companyId">;
-
-export interface RuleCell {
-  categoryId: string;
-  kindId: string;
-  allowed: boolean;
-}
-
-export interface CarryFacts {
-  category: { isUnrestricted: boolean; isActive: boolean } | null;
-  kindExists: boolean;
-  /** null when no rule row exists for the pair. */
-  allowed: boolean | null;
-}
-
-// Every method takes companyId first and only ever touches that company's rows.
-export interface CargoRepo {
-  listCategories(companyId: string, status: ActiveFilter): Promise<CategoryRecord[]>;
-  findCategory(companyId: string, id: string): Promise<CategoryRecord | null>;
-  createCategory(companyId: string, input: CategoryInput): Promise<CategoryRecord>;
-  updateCategory(companyId: string, id: string, patch: Partial<CategoryInput>): Promise<CategoryRecord | null>;
-  deleteCategory(companyId: string, id: string): Promise<DeleteResult>;
-  listRules(companyId: string): Promise<RuleCell[]>;
-  carryFacts(companyId: string, categoryId: string, kindId: string): Promise<CarryFacts>;
-  /** Upserts the cells and writes the audit entry in one transaction; categories and kinds must belong to the company. */
-  saveRules(companyId: string, changes: readonly RuleCell[], audit: AuditEntry): Promise<void>;
-}
-
-// ───── Document control ─────
-export interface PolicyRecord {
-  mode: DocumentMode;
-  warnDaysBeforeExpiry: number;
-  requiredTypes: DocumentType[];
-}
-export type SubjectKind = "vehicle" | "driver";
-export interface SubjectDocument {
-  id: string;
-  type: DocumentType;
-  title: string;
-  expiresAt: Date | null;
-  required: boolean;
-}
-export interface SubjectRef {
-  id: string;
-  label: string;
-  licenseExpiresAt: Date | null;
-}
-export interface DocumentControlRepo {
-  getPolicy(companyId: string): Promise<PolicyRecord | null>;
-  /** Saves the policy and the audit entry in one transaction. */
-  savePolicy(companyId: string, policy: PolicyRecord, audit: AuditEntry): Promise<PolicyRecord>;
-  /** Documents that are not deleted, grouped by the vehicle or driver they belong to. */
-  documentsFor(companyId: string, subject: SubjectKind, ids: readonly string[]): Promise<Map<string, SubjectDocument[]>>;
-  activeSubjects(companyId: string): Promise<{ vehicles: SubjectRef[]; drivers: SubjectRef[] }>;
-}
-
-export interface ComplianceDeps extends DomainDeps {
-  readonly audit: AuditRepo;
-  readonly cargo: CargoRepo;
-  readonly documentControl: DocumentControlRepo;
-}

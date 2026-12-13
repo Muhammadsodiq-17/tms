@@ -1,6 +1,145 @@
-﻿
 
-===== src\server\expenses\ports.ts =====
+===== FILE: src\server\expenses\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { getDomainDeps } from "@/server/domain/deps";
+import type { ExpensesDeps } from "./ports";
+import { createPrismaExpenseRepo } from "./prisma-repos";
+
+let cached: ExpensesDeps | undefined;
+
+/** Reuses sessions, users, permissions and entitlements of the domain composition root and adds the expense repo. */
+export function getExpensesDeps(): ExpensesDeps {
+  if (cached !== undefined) return cached;
+  const base = getDomainDeps();
+  cached = {
+    sessions: base.sessions,
+    users: base.users,
+    engine: base.engine,
+    now: base.now,
+    get appUrl() {
+      return base.appUrl;
+    },
+    entitlements: base.entitlements,
+    expenses: createPrismaExpenseRepo(prisma),
+  };
+  return cached;
+}
+
+===== FILE: src\server\expenses\handlers.ts =====
+import { minorToJson } from "@/lib/money";
+import { requirePermission, type AuthContext } from "@/server/auth/guards";
+import { parseId } from "@/server/domain/http";
+import { assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
+import { requireWritable } from "@/server/plans/writable";
+import type { ExpenseRecord, ExpensesDeps } from "./ports";
+import { createExpenseSchema, parseExpenseListParams, updateExpenseSchema } from "./schema";
+import {
+  createExpense,
+  deleteExpense,
+  getExpense,
+  listExpenses,
+  updateExpense,
+  type CurrencyTotals,
+} from "./service";
+
+/** receiptKey is deliberately absent: it is not writable or readable through this API. */
+export function expenseJson(expense: ExpenseRecord) {
+  return {
+    id: expense.id,
+    category: expense.category,
+    amountMinor: minorToJson(expense.amountMinor),
+    currency: expense.currency,
+    incurredAt: expense.incurredAt.toISOString(),
+    description: expense.description,
+    orderId: expense.orderId,
+    orderNumber: expense.orderNumber,
+    vehicleId: expense.vehicleId,
+    vehiclePlate: expense.vehiclePlate,
+    driverId: expense.driverId,
+    driverName: expense.driverName,
+    source: expense.source,
+    createdAt: expense.createdAt.toISOString(),
+  };
+}
+
+/** One entry per currency; amounts of different currencies are never added together. */
+export function totalsJson(totals: readonly CurrencyTotals[]) {
+  return totals.map((entry) => ({
+    currency: entry.currency,
+    totalMinor: minorToJson(entry.totalMinor),
+    count: entry.count,
+    byCategory: entry.byCategory.map((row) => ({
+      category: row.category,
+      totalMinor: minorToJson(row.totalMinor),
+      count: row.count,
+    })),
+  }));
+}
+
+function requireFinanceViewer(request: Request, deps: ExpensesDeps): Promise<AuthContext> {
+  return requirePermission("FINANCE", "VIEW")(request, deps);
+}
+
+/** FINANCE permission for the action, then the expired-subscription write block. Reads are never blocked. */
+async function requireFinanceEditor(
+  request: Request,
+  deps: ExpensesDeps,
+  action: "EDIT" | "DELETE" = "EDIT",
+): Promise<AuthContext> {
+  const ctx = await requirePermission("FINANCE", action)(request, deps);
+  await requireWritable(request, deps, ctx);
+  return ctx;
+}
+
+export function handleListExpenses(request: Request, deps: ExpensesDeps): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requireFinanceViewer(request, deps);
+    const query = parseExpenseListParams(new URL(request.url).searchParams);
+    const result = await listExpenses(deps, ctx.companyId, query);
+    return jsonResponse({
+      items: result.items.map(expenseJson),
+      total: result.total,
+      totals: totalsJson(result.totals),
+    });
+  });
+}
+
+export function handleCreateExpense(request: Request, deps: ExpensesDeps): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requireFinanceEditor(request, deps);
+    const fields = await readJson(request, createExpenseSchema);
+    return jsonResponse({ expense: expenseJson(await createExpense(deps, ctx.companyId, fields)) }, 201);
+  });
+}
+
+export function handleGetExpense(request: Request, deps: ExpensesDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    const ctx = await requireFinanceViewer(request, deps);
+    return jsonResponse({ expense: expenseJson(await getExpense(deps, ctx.companyId, parseId(id))) });
+  });
+}
+
+export function handleUpdateExpense(request: Request, deps: ExpensesDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requireFinanceEditor(request, deps);
+    const recordId = parseId(id);
+    const fields = await readJson(request, updateExpenseSchema);
+    return jsonResponse({ expense: expenseJson(await updateExpense(deps, ctx.companyId, recordId, fields)) });
+  });
+}
+
+export function handleDeleteExpense(request: Request, deps: ExpensesDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requireFinanceEditor(request, deps, "DELETE");
+    await deleteExpense(deps, ctx.companyId, parseId(id));
+    return jsonResponse({ ok: true });
+  });
+}
+
+===== FILE: src\server\expenses\ports.ts =====
 import type { Currency, ExpenseCategory } from "@prisma/client";
 import type { GuardDeps } from "@/server/auth/guards";
 import type { EntitlementRepo } from "@/server/plans/ports";
@@ -94,250 +233,7 @@ export interface ExpensesDeps extends GuardDeps {
   readonly expenses: ExpenseRepo;
 }
 
-===== src\server\expenses\schema.ts =====
-import { z } from "zod";
-import { CURRENCIES } from "@/lib/money";
-import { hasKeys, idField, isIsoDate, optionalText } from "@/server/domain/fields";
-import { ApiError, zEnum } from "@/server/http";
-import { EXPENSE_CATEGORIES, type ExpenseListQuery } from "./ports";
-
-const isoDate = z.string().trim().refine(isIsoDate, { message: "INVALID_DATE" });
-const startOfDay = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
-const endOfDay = (value: string): Date => new Date(`${value}T23:59:59.999Z`);
-
-/** Amounts travel as decimal strings of minor units (never as numbers). */
-export const amountField = z
-  .string()
-  .trim()
-  .regex(/^[1-9][0-9]{0,17}$/, { message: "INVALID_AMOUNT" })
-  .transform((value) => BigInt(value));
-
-const category = zEnum(EXPENSE_CATEGORIES);
-const currency = zEnum(CURRENCIES);
-
-export const createExpenseSchema = z.strictObject({
-  category,
-  amountMinor: amountField,
-  currency,
-  incurredAt: isoDate.transform(startOfDay),
-  description: optionalText(500).optional(),
-  orderId: idField.nullable().optional(),
-  vehicleId: idField.nullable().optional(),
-  driverId: idField.nullable().optional(),
-});
-
-export const updateExpenseSchema = z
-  .strictObject({
-    category: category.optional(),
-    amountMinor: amountField.optional(),
-    currency: currency.optional(),
-    incurredAt: isoDate.transform(startOfDay).optional(),
-    description: optionalText(500).optional(),
-    orderId: idField.nullable().optional(),
-    vehicleId: idField.nullable().optional(),
-    driverId: idField.nullable().optional(),
-  })
-  .refine(hasKeys, { message: "EMPTY_PATCH" });
-
-export type CreateExpenseFields = z.output<typeof createExpenseSchema>;
-export type UpdateExpenseFields = z.output<typeof updateExpenseSchema>;
-
-const listSchema = z.object({
-  category: category.optional(),
-  currency: currency.optional(),
-  source: zEnum(["all", "manual", "linked"] as const).optional(),
-  orderId: idField.optional(),
-  vehicleId: idField.optional(),
-  driverId: idField.optional(),
-  from: isoDate.optional(),
-  to: isoDate.optional(),
-  q: z.string().trim().max(100).optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
-  offset: z.coerce.number().int().min(0).max(100_000).optional(),
-});
-
-function param(params: URLSearchParams, name: string): string | undefined {
-  const value = params.get(name);
-  return value === null || value === "" ? undefined : value;
-}
-
-export function parseExpenseListParams(params: URLSearchParams): ExpenseListQuery {
-  const parsed = listSchema.parse({
-    category: param(params, "category"),
-    currency: param(params, "currency"),
-    source: param(params, "source"),
-    orderId: param(params, "orderId"),
-    vehicleId: param(params, "vehicleId"),
-    driverId: param(params, "driverId"),
-    from: param(params, "from"),
-    to: param(params, "to"),
-    q: param(params, "q"),
-    limit: param(params, "limit"),
-    offset: param(params, "offset"),
-  });
-  if (parsed.from !== undefined && parsed.to !== undefined && parsed.to < parsed.from) {
-    throw new ApiError(400, "INVALID_RANGE");
-  }
-  return {
-    category: parsed.category ?? null,
-    currency: parsed.currency ?? null,
-    source: parsed.source ?? "all",
-    orderId: parsed.orderId ?? null,
-    vehicleId: parsed.vehicleId ?? null,
-    driverId: parsed.driverId ?? null,
-    from: parsed.from === undefined ? null : startOfDay(parsed.from),
-    to: parsed.to === undefined ? null : endOfDay(parsed.to),
-    q: parsed.q ?? null,
-    limit: parsed.limit ?? 50,
-    offset: parsed.offset ?? 0,
-  };
-}
-
-===== src\server\expenses\service.ts =====
-import type { Currency, ExpenseCategory } from "@prisma/client";
-import { CURRENCIES } from "@/lib/money";
-import { notFound } from "@/server/domain/http";
-import { ApiError } from "@/server/http";
-import type {
-  ExpenseFailure,
-  ExpenseInput,
-  ExpenseListQuery,
-  ExpenseRecord,
-  ExpensesDeps,
-  ExpenseTotalsRow,
-} from "./ports";
-import type { CreateExpenseFields, UpdateExpenseFields } from "./schema";
-
-type Deps = Pick<ExpensesDeps, "expenses" | "now">;
-
-const DAY_MS = 86_400_000;
-
-export interface CategoryTotal {
-  category: ExpenseCategory;
-  totalMinor: bigint;
-  count: number;
-}
-
-/** Totals of one currency. Different currencies stay in separate entries. */
-export interface CurrencyTotals {
-  currency: Currency;
-  totalMinor: bigint;
-  count: number;
-  byCategory: CategoryTotal[];
-}
-
-export function groupTotals(rows: readonly ExpenseTotalsRow[]): CurrencyTotals[] {
-  const byCurrency = new Map<Currency, CurrencyTotals>();
-  for (const row of rows) {
-    let entry = byCurrency.get(row.currency);
-    if (entry === undefined) {
-      entry = { currency: row.currency, totalMinor: 0n, count: 0, byCategory: [] };
-      byCurrency.set(row.currency, entry);
-    }
-    entry.totalMinor += row.totalMinor;
-    entry.count += row.count;
-    entry.byCategory.push({ category: row.category, totalMinor: row.totalMinor, count: row.count });
-  }
-  const order = (currency: Currency): number => CURRENCIES.findIndex((code) => code === currency);
-  return [...byCurrency.values()].sort((a, b) => order(a.currency) - order(b.currency));
-}
-
-export async function listExpenses(deps: Deps, companyId: string, query: ExpenseListQuery) {
-  const [page, rows] = await Promise.all([
-    deps.expenses.list(companyId, query),
-    deps.expenses.totals(companyId, query),
-  ]);
-  return { items: page.items, total: page.total, totals: groupTotals(rows) };
-}
-
-export async function getExpense(deps: Deps, companyId: string, id: string): Promise<ExpenseRecord> {
-  const expense = await deps.expenses.find(companyId, id);
-  if (expense === null) throw notFound();
-  return expense;
-}
-
-function assertAmount(amountMinor: bigint): void {
-  if (amountMinor <= 0n) throw new ApiError(400, "INVALID_AMOUNT");
-}
-
-/** A day typed in any timezone is fine; more than one day ahead of the server clock is not. */
-function assertNotFuture(deps: Deps, incurredAt: Date): void {
-  if (incurredAt.getTime() > deps.now().getTime() + DAY_MS) throw new ApiError(400, "FUTURE_DATE");
-}
-
-async function assertRefs(
-  deps: Deps,
-  companyId: string,
-  refs: { orderId: string | null; vehicleId: string | null; driverId: string | null },
-): Promise<void> {
-  if (refs.orderId === null && refs.vehicleId === null && refs.driverId === null) return;
-  const missing = await deps.expenses.missingRefs(companyId, refs);
-  const first = missing[0];
-  if (first === "order") throw new ApiError(400, "ORDER_NOT_FOUND");
-  if (first === "vehicle") throw new ApiError(400, "VEHICLE_NOT_FOUND");
-  if (first === "driver") throw new ApiError(400, "DRIVER_NOT_FOUND");
-}
-
-function failure(result: ExpenseFailure): ApiError {
-  if (result.reason === "LINKED") return new ApiError(409, "LINKED_EXPENSE", { source: result.source });
-  return notFound();
-}
-
-export async function createExpense(deps: Deps, companyId: string, fields: CreateExpenseFields): Promise<ExpenseRecord> {
-  assertAmount(fields.amountMinor);
-  assertNotFuture(deps, fields.incurredAt);
-  const input: ExpenseInput = {
-    category: fields.category,
-    amountMinor: fields.amountMinor,
-    currency: fields.currency,
-    incurredAt: fields.incurredAt,
-    description: fields.description ?? null,
-    orderId: fields.orderId ?? null,
-    vehicleId: fields.vehicleId ?? null,
-    driverId: fields.driverId ?? null,
-  };
-  await assertRefs(deps, companyId, input);
-  return deps.expenses.create(companyId, input);
-}
-
-export async function updateExpense(
-  deps: Deps,
-  companyId: string,
-  id: string,
-  fields: UpdateExpenseFields,
-): Promise<ExpenseRecord> {
-  const patch: Partial<ExpenseInput> = {};
-  if (fields.category !== undefined) patch.category = fields.category;
-  if (fields.amountMinor !== undefined) {
-    assertAmount(fields.amountMinor);
-    patch.amountMinor = fields.amountMinor;
-  }
-  if (fields.currency !== undefined) patch.currency = fields.currency;
-  if (fields.incurredAt !== undefined) {
-    assertNotFuture(deps, fields.incurredAt);
-    patch.incurredAt = fields.incurredAt;
-  }
-  if (fields.description !== undefined) patch.description = fields.description;
-  if (fields.orderId !== undefined) patch.orderId = fields.orderId;
-  if (fields.vehicleId !== undefined) patch.vehicleId = fields.vehicleId;
-  if (fields.driverId !== undefined) patch.driverId = fields.driverId;
-
-  await assertRefs(deps, companyId, {
-    orderId: patch.orderId ?? null,
-    vehicleId: patch.vehicleId ?? null,
-    driverId: patch.driverId ?? null,
-  });
-  const result = await deps.expenses.update(companyId, id, patch);
-  if (!result.ok) throw failure(result);
-  return result.expense;
-}
-
-export async function deleteExpense(deps: Deps, companyId: string, id: string): Promise<void> {
-  const result = await deps.expenses.delete(companyId, id);
-  if (!result.ok) throw failure(result);
-}
-
-===== src\server\expenses\prisma-repos.ts =====
+===== FILE: src\server\expenses\prisma-repos.ts =====
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type {
   ExpenseFailure,
@@ -483,4 +379,1042 @@ export function createPrismaExpenseRepo(db: PrismaClient): ExpenseRepo {
       return { ok: true };
     },
   };
+}
+
+===== FILE: src\server\expenses\schema.ts =====
+import { z } from "zod";
+import { CURRENCIES } from "@/lib/money";
+import { hasKeys, idField, isIsoDate, optionalText } from "@/server/domain/fields";
+import { ApiError, zEnum } from "@/server/http";
+import { EXPENSE_CATEGORIES, type ExpenseListQuery } from "./ports";
+
+const isoDate = z.string().trim().refine(isIsoDate, { message: "INVALID_DATE" });
+const startOfDay = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
+const endOfDay = (value: string): Date => new Date(`${value}T23:59:59.999Z`);
+
+/** Amounts travel as decimal strings of minor units (never as numbers). */
+export const amountField = z
+  .string()
+  .trim()
+  .regex(/^[1-9][0-9]{0,17}$/, { message: "INVALID_AMOUNT" })
+  .transform((value) => BigInt(value));
+
+const category = zEnum(EXPENSE_CATEGORIES);
+const currency = zEnum(CURRENCIES);
+
+export const createExpenseSchema = z.strictObject({
+  category,
+  amountMinor: amountField,
+  currency,
+  incurredAt: isoDate.transform(startOfDay),
+  description: optionalText(500).optional(),
+  orderId: idField.nullable().optional(),
+  vehicleId: idField.nullable().optional(),
+  driverId: idField.nullable().optional(),
+});
+
+export const updateExpenseSchema = z
+  .strictObject({
+    category: category.optional(),
+    amountMinor: amountField.optional(),
+    currency: currency.optional(),
+    incurredAt: isoDate.transform(startOfDay).optional(),
+    description: optionalText(500).optional(),
+    orderId: idField.nullable().optional(),
+    vehicleId: idField.nullable().optional(),
+    driverId: idField.nullable().optional(),
+  })
+  .refine(hasKeys, { message: "EMPTY_PATCH" });
+
+export type CreateExpenseFields = z.output<typeof createExpenseSchema>;
+export type UpdateExpenseFields = z.output<typeof updateExpenseSchema>;
+
+const listSchema = z.object({
+  category: category.optional(),
+  currency: currency.optional(),
+  source: zEnum(["all", "manual", "linked"] as const).optional(),
+  orderId: idField.optional(),
+  vehicleId: idField.optional(),
+  driverId: idField.optional(),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  q: z.string().trim().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).max(100_000).optional(),
+});
+
+function param(params: URLSearchParams, name: string): string | undefined {
+  const value = params.get(name);
+  return value === null || value === "" ? undefined : value;
+}
+
+export function parseExpenseListParams(params: URLSearchParams): ExpenseListQuery {
+  const parsed = listSchema.parse({
+    category: param(params, "category"),
+    currency: param(params, "currency"),
+    source: param(params, "source"),
+    orderId: param(params, "orderId"),
+    vehicleId: param(params, "vehicleId"),
+    driverId: param(params, "driverId"),
+    from: param(params, "from"),
+    to: param(params, "to"),
+    q: param(params, "q"),
+    limit: param(params, "limit"),
+    offset: param(params, "offset"),
+  });
+  if (parsed.from !== undefined && parsed.to !== undefined && parsed.to < parsed.from) {
+    throw new ApiError(400, "INVALID_RANGE");
+  }
+  return {
+    category: parsed.category ?? null,
+    currency: parsed.currency ?? null,
+    source: parsed.source ?? "all",
+    orderId: parsed.orderId ?? null,
+    vehicleId: parsed.vehicleId ?? null,
+    driverId: parsed.driverId ?? null,
+    from: parsed.from === undefined ? null : startOfDay(parsed.from),
+    to: parsed.to === undefined ? null : endOfDay(parsed.to),
+    q: parsed.q ?? null,
+    limit: parsed.limit ?? 50,
+    offset: parsed.offset ?? 0,
+  };
+}
+
+===== FILE: src\server\expenses\service.ts =====
+import type { Currency, ExpenseCategory } from "@prisma/client";
+import { CURRENCIES } from "@/lib/money";
+import { notFound } from "@/server/domain/http";
+import { ApiError } from "@/server/http";
+import type {
+  ExpenseFailure,
+  ExpenseInput,
+  ExpenseListQuery,
+  ExpenseRecord,
+  ExpensesDeps,
+  ExpenseTotalsRow,
+} from "./ports";
+import type { CreateExpenseFields, UpdateExpenseFields } from "./schema";
+
+type Deps = Pick<ExpensesDeps, "expenses" | "now">;
+
+const DAY_MS = 86_400_000;
+
+export interface CategoryTotal {
+  category: ExpenseCategory;
+  totalMinor: bigint;
+  count: number;
+}
+
+/** Totals of one currency. Different currencies stay in separate entries. */
+export interface CurrencyTotals {
+  currency: Currency;
+  totalMinor: bigint;
+  count: number;
+  byCategory: CategoryTotal[];
+}
+
+export function groupTotals(rows: readonly ExpenseTotalsRow[]): CurrencyTotals[] {
+  const byCurrency = new Map<Currency, CurrencyTotals>();
+  for (const row of rows) {
+    let entry = byCurrency.get(row.currency);
+    if (entry === undefined) {
+      entry = { currency: row.currency, totalMinor: 0n, count: 0, byCategory: [] };
+      byCurrency.set(row.currency, entry);
+    }
+    entry.totalMinor += row.totalMinor;
+    entry.count += row.count;
+    entry.byCategory.push({ category: row.category, totalMinor: row.totalMinor, count: row.count });
+  }
+  const order = (currency: Currency): number => CURRENCIES.findIndex((code) => code === currency);
+  return [...byCurrency.values()].sort((a, b) => order(a.currency) - order(b.currency));
+}
+
+export async function listExpenses(deps: Deps, companyId: string, query: ExpenseListQuery) {
+  const [page, rows] = await Promise.all([
+    deps.expenses.list(companyId, query),
+    deps.expenses.totals(companyId, query),
+  ]);
+  return { items: page.items, total: page.total, totals: groupTotals(rows) };
+}
+
+export async function getExpense(deps: Deps, companyId: string, id: string): Promise<ExpenseRecord> {
+  const expense = await deps.expenses.find(companyId, id);
+  if (expense === null) throw notFound();
+  return expense;
+}
+
+function assertAmount(amountMinor: bigint): void {
+  if (amountMinor <= 0n) throw new ApiError(400, "INVALID_AMOUNT");
+}
+
+/** A day typed in any timezone is fine; more than one day ahead of the server clock is not. */
+function assertNotFuture(deps: Deps, incurredAt: Date): void {
+  if (incurredAt.getTime() > deps.now().getTime() + DAY_MS) throw new ApiError(400, "FUTURE_DATE");
+}
+
+async function assertRefs(
+  deps: Deps,
+  companyId: string,
+  refs: { orderId: string | null; vehicleId: string | null; driverId: string | null },
+): Promise<void> {
+  if (refs.orderId === null && refs.vehicleId === null && refs.driverId === null) return;
+  const missing = await deps.expenses.missingRefs(companyId, refs);
+  const first = missing[0];
+  if (first === "order") throw new ApiError(400, "ORDER_NOT_FOUND");
+  if (first === "vehicle") throw new ApiError(400, "VEHICLE_NOT_FOUND");
+  if (first === "driver") throw new ApiError(400, "DRIVER_NOT_FOUND");
+}
+
+function failure(result: ExpenseFailure): ApiError {
+  if (result.reason === "LINKED") return new ApiError(409, "LINKED_EXPENSE", { source: result.source });
+  return notFound();
+}
+
+export async function createExpense(deps: Deps, companyId: string, fields: CreateExpenseFields): Promise<ExpenseRecord> {
+  assertAmount(fields.amountMinor);
+  assertNotFuture(deps, fields.incurredAt);
+  const input: ExpenseInput = {
+    category: fields.category,
+    amountMinor: fields.amountMinor,
+    currency: fields.currency,
+    incurredAt: fields.incurredAt,
+    description: fields.description ?? null,
+    orderId: fields.orderId ?? null,
+    vehicleId: fields.vehicleId ?? null,
+    driverId: fields.driverId ?? null,
+  };
+  await assertRefs(deps, companyId, input);
+  return deps.expenses.create(companyId, input);
+}
+
+export async function updateExpense(
+  deps: Deps,
+  companyId: string,
+  id: string,
+  fields: UpdateExpenseFields,
+): Promise<ExpenseRecord> {
+  const patch: Partial<ExpenseInput> = {};
+  if (fields.category !== undefined) patch.category = fields.category;
+  if (fields.amountMinor !== undefined) {
+    assertAmount(fields.amountMinor);
+    patch.amountMinor = fields.amountMinor;
+  }
+  if (fields.currency !== undefined) patch.currency = fields.currency;
+  if (fields.incurredAt !== undefined) {
+    assertNotFuture(deps, fields.incurredAt);
+    patch.incurredAt = fields.incurredAt;
+  }
+  if (fields.description !== undefined) patch.description = fields.description;
+  if (fields.orderId !== undefined) patch.orderId = fields.orderId;
+  if (fields.vehicleId !== undefined) patch.vehicleId = fields.vehicleId;
+  if (fields.driverId !== undefined) patch.driverId = fields.driverId;
+
+  await assertRefs(deps, companyId, {
+    orderId: patch.orderId ?? null,
+    vehicleId: patch.vehicleId ?? null,
+    driverId: patch.driverId ?? null,
+  });
+  const result = await deps.expenses.update(companyId, id, patch);
+  if (!result.ok) throw failure(result);
+  return result.expense;
+}
+
+export async function deleteExpense(deps: Deps, companyId: string, id: string): Promise<void> {
+  const result = await deps.expenses.delete(companyId, id);
+  if (!result.ok) throw failure(result);
+}
+
+===== FILE: src\app\api\expenses\route.ts =====
+import { getExpensesDeps } from "@/server/expenses/deps";
+import { handleCreateExpense, handleListExpenses } from "@/server/expenses/handlers";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export function GET(request: Request): Promise<Response> {
+  return handleListExpenses(request, getExpensesDeps());
+}
+
+export function POST(request: Request): Promise<Response> {
+  return handleCreateExpense(request, getExpensesDeps());
+}
+
+===== FILE: src\app\api\expenses\[id]\route.ts =====
+import { getExpensesDeps } from "@/server/expenses/deps";
+import { handleDeleteExpense, handleGetExpense, handleUpdateExpense } from "@/server/expenses/handlers";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+interface RouteContext {
+  params: Promise<{ id: string }>;
+}
+
+export async function GET(request: Request, context: RouteContext): Promise<Response> {
+  const { id } = await context.params;
+  return handleGetExpense(request, getExpensesDeps(), id);
+}
+
+export async function PATCH(request: Request, context: RouteContext): Promise<Response> {
+  const { id } = await context.params;
+  return handleUpdateExpense(request, getExpensesDeps(), id);
+}
+
+export async function DELETE(request: Request, context: RouteContext): Promise<Response> {
+  const { id } = await context.params;
+  return handleDeleteExpense(request, getExpensesDeps(), id);
+}
+
+===== FILE: src\app\(app)\expenses\page.tsx =====
+import type { ExpenseCategory } from "@prisma/client";
+import Link from "next/link";
+import {
+  DeleteExpenseButton,
+  ExpenseForm,
+  type ExpenseFormValues,
+  type SelectOption,
+} from "@/components/app/expense-form";
+import {
+  Badge,
+  CARD_CLASS,
+  CardList,
+  EmptyState,
+  ForbiddenNotice,
+  NoResults,
+  PageHeader,
+  SELECT_CLASS,
+} from "@/components/app/ui";
+import { buildListHref, pickErrorMessages } from "@/lib/app-ui";
+import { appMessages, type AppMessageKey } from "@/lib/i18n/app-messages";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+import { CURRENCIES, CURRENCY_MINOR_DIGITS, formatMoney, type CurrencyCode } from "@/lib/money";
+import { formatPlate } from "@/lib/plate";
+import { canDo, requirePageAccess } from "@/server/domain/page-context";
+import type { PageParams } from "@/server/domain/params";
+import { getExpensesDeps } from "@/server/expenses/deps";
+import { EXPENSE_CATEGORIES, type ExpenseListQuery, type ExpenseSource, type SourceFilter } from "@/server/expenses/ports";
+import { parseExpenseListParams } from "@/server/expenses/schema";
+import { listExpenses } from "@/server/expenses/service";
+import { getPlanUsage } from "@/server/plans/limits";
+
+const CATEGORY_KEYS = {
+  FUEL: "expenses.category.FUEL",
+  TOLL: "expenses.category.TOLL",
+  REPAIR: "expenses.category.REPAIR",
+  SALARY: "expenses.category.SALARY",
+  CUSTOMS: "expenses.category.CUSTOMS",
+  OTHER: "expenses.category.OTHER",
+} as const satisfies Readonly<Record<ExpenseCategory, AppMessageKey>>;
+
+const SOURCE_KEYS = {
+  FUEL: "expenses.source.FUEL",
+  MAINTENANCE: "expenses.source.MAINTENANCE",
+} as const satisfies Readonly<Record<ExpenseSource, AppMessageKey>>;
+
+const SOURCE_FILTER_KEYS = {
+  all: "expenses.filter.source.all",
+  manual: "expenses.filter.source.manual",
+  linked: "expenses.filter.source.linked",
+} as const satisfies Readonly<Record<SourceFilter, AppMessageKey>>;
+
+const SOURCE_FILTERS: readonly SourceFilter[] = ["all", "manual", "linked"];
+
+/** Bad query-string values fall back to the defaults instead of breaking the page. */
+function readQuery(params: PageParams): ExpenseListQuery {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    const first = Array.isArray(value) ? value[0] : value;
+    if (typeof first === "string") search.set(key, first);
+  }
+  try {
+    return parseExpenseListParams(search);
+  } catch {
+    return parseExpenseListParams(new URLSearchParams());
+  }
+}
+
+/** Plain input text for the edit form: "1500" or "1500.50", with no grouping so parseMinor reads it back exactly. */
+function amountInput(amountMinor: bigint, currency: CurrencyCode): string {
+  const digits = CURRENCY_MINOR_DIGITS[currency];
+  const text = amountMinor.toString().padStart(digits + 1, "0");
+  const whole = text.slice(0, text.length - digits);
+  const fraction = text.slice(text.length - digits);
+  return /^0+$/.test(fraction) ? whole : `${whole}.${fraction}`;
+}
+
+/** An expense may point at an archived vehicle or driver that the picker no longer lists. */
+function withCurrent(options: readonly SelectOption[], id: string | null, label: string | null): readonly SelectOption[] {
+  if (id === null || options.some((option) => option.value === id)) return options;
+  return [...options, { value: id, label: label ?? id }];
+}
+
+const dayOf = (date: Date): string => date.toISOString().slice(0, 10);
+
+export default async function ExpensesPage({ searchParams }: { searchParams: Promise<PageParams> }) {
+  const access = await requirePageAccess("FINANCE", "VIEW");
+  const m = appMessages[access.locale];
+  if (!access.allowed) return <ForbiddenNotice messages={m} />;
+
+  const { ctx } = access;
+  const locale = ctx.locale;
+  const query = readQuery(await searchParams);
+  const [result, vehiclePage, driverPage, canEdit, canDelete, usage] = await Promise.all([
+    listExpenses(getExpensesDeps(), ctx.companyId, query),
+    ctx.deps.vehicles.list(ctx.companyId, { q: null, status: "active", kindId: null, limit: 100, offset: 0 }),
+    ctx.deps.drivers.list(ctx.companyId, { q: null, status: "active", limit: 100, offset: 0 }),
+    canDo(ctx, "FINANCE", "EDIT"),
+    canDo(ctx, "FINANCE", "DELETE"),
+    getPlanUsage(ctx.deps.plans, ctx.companyId, ctx.deps.now()).catch(() => null),
+  ]);
+
+  const writable = usage?.status !== "EXPIRED";
+  const errors = pickErrorMessages(m);
+  const fromText = query.from === null ? "" : dayOf(query.from);
+  const toText = query.to === null ? "" : dayOf(query.to);
+  const filtered =
+    query.q !== null ||
+    query.category !== null ||
+    query.currency !== null ||
+    query.source !== "all" ||
+    query.orderId !== null ||
+    query.vehicleId !== null ||
+    query.driverId !== null ||
+    query.from !== null ||
+    query.to !== null;
+
+  const categories: SelectOption[] = EXPENSE_CATEGORIES.map((value) => ({ value, label: m[CATEGORY_KEYS[value]] }));
+  const currencies: SelectOption[] = CURRENCIES.map((value) => ({ value, label: value }));
+  const vehicleOptions: SelectOption[] = vehiclePage.items.map((vehicle) => ({ value: vehicle.id, label: formatPlate(vehicle.plate) }));
+  const driverOptions: SelectOption[] = driverPage.items.map((driver) => ({ value: driver.id, label: driver.fullName }));
+  const formLabels = {
+    open: m["expenses.add"],
+    category: m["expenses.field.category"],
+    amount: m["expenses.field.amount"],
+    currency: m["expenses.field.currency"],
+    date: m["expenses.field.date"],
+    description: m["expenses.field.description"],
+    vehicle: m["expenses.field.vehicle"],
+    driver: m["expenses.field.driver"],
+    none: m["expenses.field.none"],
+    save: m["common.save"],
+    saving: m["common.saving"],
+    cancel: m["common.cancel"],
+  };
+
+  const addInitial: ExpenseFormValues = {
+    category: "OTHER",
+    amount: "",
+    currency: "UZS",
+    incurredAt: dayOf(ctx.deps.now()),
+    description: "",
+    vehicleId: query.vehicleId ?? "",
+    driverId: query.driverId ?? "",
+  };
+
+  const addForm =
+    canEdit && writable ? (
+      <ExpenseForm
+        variant="primary"
+        endpoint="/api/expenses"
+        method="POST"
+        initial={addInitial}
+        orderId={query.orderId}
+        categories={categories}
+        currencies={currencies}
+        vehicles={vehicleOptions}
+        drivers={driverOptions}
+        errors={errors}
+        labels={formLabels}
+        testId="add-expense"
+      />
+    ) : null;
+
+  const linkHint =
+    query.orderId !== null && addForm !== null ? (
+      <p data-testid="link-to-order" className="text-sm text-muted">
+        {m["expenses.linkToOrder"]}
+      </p>
+    ) : null;
+
+  if (result.total === 0 && !filtered) {
+    return (
+      <EmptyState title={m["expenses.empty.title"]} text={m["expenses.empty.text"]}>
+        {addForm}
+      </EmptyState>
+    );
+  }
+
+  const hrefFor = (offset: number): string =>
+    buildListHref("/expenses", {
+      q: query.q,
+      category: query.category,
+      currency: query.currency,
+      source: query.source === "all" ? null : query.source,
+      orderId: query.orderId,
+      vehicleId: query.vehicleId,
+      driverId: query.driverId,
+      from: fromText === "" ? null : fromText,
+      to: toText === "" ? null : toText,
+      offset: offset === 0 ? null : String(offset),
+    });
+  const hasPrev = query.offset > 0;
+  const hasNext = query.offset + query.limit < result.total;
+
+  return (
+    <>
+      <PageHeader title={m["expenses.title"]} total={result.total} messages={m} action={addForm} />
+      {linkHint}
+
+      <form
+        method="get"
+        action="/expenses"
+        role="search"
+        data-testid="filter-bar"
+        className="flex flex-wrap items-end gap-3 rounded-2xl border border-line bg-surface p-4"
+      >
+        {query.orderId === null ? null : <input type="hidden" name="orderId" value={query.orderId} />}
+        {query.vehicleId === null ? null : <input type="hidden" name="vehicleId" value={query.vehicleId} />}
+        {query.driverId === null ? null : <input type="hidden" name="driverId" value={query.driverId} />}
+        <label className="flex min-w-48 flex-1 flex-col gap-1 text-sm">
+          <span className="font-medium">{m["common.search"]}</span>
+          <input name="q" defaultValue={query.q ?? ""} placeholder={m["expenses.search.placeholder"]} data-testid="filter-q" className={SELECT_CLASS} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["expenses.field.category"]}</span>
+          <select name="category" defaultValue={query.category ?? ""} data-testid="filter-category" className={SELECT_CLASS}>
+            <option value="">{m["expenses.filter.allCategories"]}</option>
+            {categories.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["expenses.field.currency"]}</span>
+          <select name="currency" defaultValue={query.currency ?? ""} data-testid="filter-currency" className={SELECT_CLASS}>
+            <option value="">{m["expenses.filter.allCurrencies"]}</option>
+            {currencies.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["expenses.filter.source"]}</span>
+          <select name="source" defaultValue={query.source} data-testid="filter-source" className={SELECT_CLASS}>
+            {SOURCE_FILTERS.map((value) => (
+              <option key={value} value={value}>
+                {m[SOURCE_FILTER_KEYS[value]]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["expenses.filter.from"]}</span>
+          <input type="date" name="from" defaultValue={fromText} data-testid="filter-from" className={SELECT_CLASS} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["expenses.filter.to"]}</span>
+          <input type="date" name="to" defaultValue={toText} data-testid="filter-to" className={SELECT_CLASS} />
+        </label>
+        <button type="submit" className="h-10 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink hover:brightness-95">
+          {m["common.apply"]}
+        </button>
+        <Link href="/expenses" className="flex h-10 items-center px-2 text-sm text-muted underline underline-offset-2 hover:text-ink">
+          {m["common.reset"]}
+        </Link>
+      </form>
+
+      {result.totals.length === 0 ? null : (
+        <section data-testid="expense-totals" className="grid gap-4 md:grid-cols-2">
+          {result.totals.map((entry) => (
+            <div key={entry.currency} data-testid={`totals-${entry.currency}`} className={CARD_CLASS}>
+              <p className="text-sm text-muted">{fillTemplate(m["expenses.totals"], { currency: entry.currency })}</p>
+              <p className="text-2xl font-bold">{formatMoney(entry.totalMinor, entry.currency, locale)}</p>
+              <div className="flex flex-wrap gap-2">
+                {entry.byCategory.map((row) => (
+                  <Badge key={row.category} tone="muted">
+                    {m[CATEGORY_KEYS[row.category]]}: {formatMoney(row.totalMinor, entry.currency, locale)}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {result.items.length === 0 ? (
+        <NoResults messages={m} resetHref="/expenses" />
+      ) : (
+        <CardList>
+          {result.items.map((expense) => {
+            const manual = expense.source === null;
+            const showEdit = manual && canEdit && writable;
+            const showDelete = manual && canDelete && writable;
+            const initial: ExpenseFormValues = {
+              category: expense.category,
+              amount: amountInput(expense.amountMinor, expense.currency),
+              currency: expense.currency,
+              incurredAt: dayOf(expense.incurredAt),
+              description: expense.description ?? "",
+              vehicleId: expense.vehicleId ?? "",
+              driverId: expense.driverId ?? "",
+            };
+            return (
+              <li key={expense.id} data-testid="expense-card" data-source={expense.source ?? "manual"} className={CARD_CLASS}>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-2xl font-bold" data-testid="expense-amount">
+                      {formatMoney(expense.amountMinor, expense.currency, locale)}
+                    </p>
+                    <p className="text-sm text-muted">{dayOf(expense.incurredAt)}</p>
+                  </div>
+                  <Badge tone="muted">{m[CATEGORY_KEYS[expense.category]]}</Badge>
+                </div>
+                {expense.description === null ? null : <p className="text-sm">{expense.description}</p>}
+                <div className="flex flex-wrap gap-2">
+                  {expense.source === null ? null : (
+                    <Badge tone="warning" testId="expense-source">
+                      {m[SOURCE_KEYS[expense.source]]}
+                    </Badge>
+                  )}
+                  {expense.orderNumber === null ? null : <Badge tone="muted">{fillTemplate(m["expenses.order"], { number: expense.orderNumber })}</Badge>}
+                  {expense.vehiclePlate === null ? null : <Badge tone="muted">{formatPlate(expense.vehiclePlate)}</Badge>}
+                  {expense.driverName === null ? null : <Badge tone="muted">{expense.driverName}</Badge>}
+                </div>
+                {showEdit || showDelete ? (
+                  <div className="flex flex-wrap items-start gap-4">
+                    {showEdit ? (
+                      <ExpenseForm
+                        variant="link"
+                        endpoint={`/api/expenses/${expense.id}`}
+                        method="PATCH"
+                        initial={initial}
+                        orderId={null}
+                        categories={categories}
+                        currencies={currencies}
+                        vehicles={withCurrent(
+                          vehicleOptions,
+                          expense.vehicleId,
+                          expense.vehiclePlate === null ? null : formatPlate(expense.vehiclePlate),
+                        )}
+                        drivers={withCurrent(driverOptions, expense.driverId, expense.driverName)}
+                        errors={errors}
+                        labels={{ ...formLabels, open: m["common.edit"] }}
+                        testId={`edit-expense-${expense.id}`}
+                      />
+                    ) : null}
+                    {showDelete ? (
+                      <DeleteExpenseButton
+                        endpoint={`/api/expenses/${expense.id}`}
+                        errors={errors}
+                        labels={{ delete: m["expenses.delete"], ask: m["expenses.delete.ask"], cancel: m["common.cancel"] }}
+                        testId={`delete-expense-${expense.id}`}
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </CardList>
+      )}
+
+      {hasPrev || hasNext ? (
+        <nav data-testid="pagination" className="flex items-center justify-between text-sm">
+          {hasPrev ? (
+            <Link href={hrefFor(Math.max(0, query.offset - query.limit))} className="font-semibold underline underline-offset-2">
+              {m["expenses.prev"]}
+            </Link>
+          ) : (
+            <span />
+          )}
+          {hasNext ? (
+            <Link href={hrefFor(query.offset + query.limit)} className="font-semibold underline underline-offset-2">
+              {m["expenses.next"]}
+            </Link>
+          ) : null}
+        </nav>
+      ) : null}
+    </>
+  );
+}
+
+===== FILE: src\app\(app)\expenses\page.tsx =====
+import type { ExpenseCategory } from "@prisma/client";
+import Link from "next/link";
+import {
+  DeleteExpenseButton,
+  ExpenseForm,
+  type ExpenseFormValues,
+  type SelectOption,
+} from "@/components/app/expense-form";
+import {
+  Badge,
+  CARD_CLASS,
+  CardList,
+  EmptyState,
+  ForbiddenNotice,
+  NoResults,
+  PageHeader,
+  SELECT_CLASS,
+} from "@/components/app/ui";
+import { buildListHref, pickErrorMessages } from "@/lib/app-ui";
+import { appMessages, type AppMessageKey } from "@/lib/i18n/app-messages";
+import { fillTemplate } from "@/lib/i18n/auth-messages";
+import { CURRENCIES, CURRENCY_MINOR_DIGITS, formatMoney, type CurrencyCode } from "@/lib/money";
+import { formatPlate } from "@/lib/plate";
+import { canDo, requirePageAccess } from "@/server/domain/page-context";
+import type { PageParams } from "@/server/domain/params";
+import { getExpensesDeps } from "@/server/expenses/deps";
+import { EXPENSE_CATEGORIES, type ExpenseListQuery, type ExpenseSource, type SourceFilter } from "@/server/expenses/ports";
+import { parseExpenseListParams } from "@/server/expenses/schema";
+import { listExpenses } from "@/server/expenses/service";
+import { getPlanUsage } from "@/server/plans/limits";
+
+const CATEGORY_KEYS = {
+  FUEL: "expenses.category.FUEL",
+  TOLL: "expenses.category.TOLL",
+  REPAIR: "expenses.category.REPAIR",
+  SALARY: "expenses.category.SALARY",
+  CUSTOMS: "expenses.category.CUSTOMS",
+  OTHER: "expenses.category.OTHER",
+} as const satisfies Readonly<Record<ExpenseCategory, AppMessageKey>>;
+
+const SOURCE_KEYS = {
+  FUEL: "expenses.source.FUEL",
+  MAINTENANCE: "expenses.source.MAINTENANCE",
+} as const satisfies Readonly<Record<ExpenseSource, AppMessageKey>>;
+
+const SOURCE_FILTER_KEYS = {
+  all: "expenses.filter.source.all",
+  manual: "expenses.filter.source.manual",
+  linked: "expenses.filter.source.linked",
+} as const satisfies Readonly<Record<SourceFilter, AppMessageKey>>;
+
+const SOURCE_FILTERS: readonly SourceFilter[] = ["all", "manual", "linked"];
+
+/** Bad query-string values fall back to the defaults instead of breaking the page. */
+function readQuery(params: PageParams): ExpenseListQuery {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    const first = Array.isArray(value) ? value[0] : value;
+    if (typeof first === "string") search.set(key, first);
+  }
+  try {
+    return parseExpenseListParams(search);
+  } catch {
+    return parseExpenseListParams(new URLSearchParams());
+  }
+}
+
+/** Plain input text for the edit form: "1500" or "1500.50", with no grouping so parseMinor reads it back exactly. */
+function amountInput(amountMinor: bigint, currency: CurrencyCode): string {
+  const digits = CURRENCY_MINOR_DIGITS[currency];
+  const text = amountMinor.toString().padStart(digits + 1, "0");
+  const whole = text.slice(0, text.length - digits);
+  const fraction = text.slice(text.length - digits);
+  return /^0+$/.test(fraction) ? whole : `${whole}.${fraction}`;
+}
+
+/** An expense may point at an archived vehicle or driver that the picker no longer lists. */
+function withCurrent(options: readonly SelectOption[], id: string | null, label: string | null): readonly SelectOption[] {
+  if (id === null || options.some((option) => option.value === id)) return options;
+  return [...options, { value: id, label: label ?? id }];
+}
+
+const dayOf = (date: Date): string => date.toISOString().slice(0, 10);
+
+export default async function ExpensesPage({ searchParams }: { searchParams: Promise<PageParams> }) {
+  const access = await requirePageAccess("FINANCE", "VIEW");
+  const m = appMessages[access.locale];
+  if (!access.allowed) return <ForbiddenNotice messages={m} />;
+
+  const { ctx } = access;
+  const locale = ctx.locale;
+  const query = readQuery(await searchParams);
+  const [result, vehiclePage, driverPage, canEdit, canDelete, usage] = await Promise.all([
+    listExpenses(getExpensesDeps(), ctx.companyId, query),
+    ctx.deps.vehicles.list(ctx.companyId, { q: null, status: "active", kindId: null, limit: 100, offset: 0 }),
+    ctx.deps.drivers.list(ctx.companyId, { q: null, status: "active", limit: 100, offset: 0 }),
+    canDo(ctx, "FINANCE", "EDIT"),
+    canDo(ctx, "FINANCE", "DELETE"),
+    getPlanUsage(ctx.deps.plans, ctx.companyId, ctx.deps.now()).catch(() => null),
+  ]);
+
+  const writable = usage?.status !== "EXPIRED";
+  const errors = pickErrorMessages(m);
+  const fromText = query.from === null ? "" : dayOf(query.from);
+  const toText = query.to === null ? "" : dayOf(query.to);
+  const filtered =
+    query.q !== null ||
+    query.category !== null ||
+    query.currency !== null ||
+    query.source !== "all" ||
+    query.orderId !== null ||
+    query.vehicleId !== null ||
+    query.driverId !== null ||
+    query.from !== null ||
+    query.to !== null;
+
+  const categories: SelectOption[] = EXPENSE_CATEGORIES.map((value) => ({ value, label: m[CATEGORY_KEYS[value]] }));
+  const currencies: SelectOption[] = CURRENCIES.map((value) => ({ value, label: value }));
+  const vehicleOptions: SelectOption[] = vehiclePage.items.map((vehicle) => ({ value: vehicle.id, label: formatPlate(vehicle.plate) }));
+  const driverOptions: SelectOption[] = driverPage.items.map((driver) => ({ value: driver.id, label: driver.fullName }));
+  const formLabels = {
+    open: m["expenses.add"],
+    category: m["expenses.field.category"],
+    amount: m["expenses.field.amount"],
+    currency: m["expenses.field.currency"],
+    date: m["expenses.field.date"],
+    description: m["expenses.field.description"],
+    vehicle: m["expenses.field.vehicle"],
+    driver: m["expenses.field.driver"],
+    none: m["expenses.field.none"],
+    save: m["common.save"],
+    saving: m["common.saving"],
+    cancel: m["common.cancel"],
+  };
+
+  const addInitial: ExpenseFormValues = {
+    category: "OTHER",
+    amount: "",
+    currency: "UZS",
+    incurredAt: dayOf(ctx.deps.now()),
+    description: "",
+    vehicleId: query.vehicleId ?? "",
+    driverId: query.driverId ?? "",
+  };
+
+  const addForm =
+    canEdit && writable ? (
+      <ExpenseForm
+        variant="primary"
+        endpoint="/api/expenses"
+        method="POST"
+        initial={addInitial}
+        orderId={query.orderId}
+        categories={categories}
+        currencies={currencies}
+        vehicles={vehicleOptions}
+        drivers={driverOptions}
+        errors={errors}
+        labels={formLabels}
+        testId="add-expense"
+      />
+    ) : null;
+
+  const linkHint =
+    query.orderId !== null && addForm !== null ? (
+      <p data-testid="link-to-order" className="text-sm text-muted">
+        {m["expenses.linkToOrder"]}
+      </p>
+    ) : null;
+
+  if (result.total === 0 && !filtered) {
+    return (
+      <EmptyState title={m["expenses.empty.title"]} text={m["expenses.empty.text"]}>
+        {addForm}
+      </EmptyState>
+    );
+  }
+
+  const hrefFor = (offset: number): string =>
+    buildListHref("/expenses", {
+      q: query.q,
+      category: query.category,
+      currency: query.currency,
+      source: query.source === "all" ? null : query.source,
+      orderId: query.orderId,
+      vehicleId: query.vehicleId,
+      driverId: query.driverId,
+      from: fromText === "" ? null : fromText,
+      to: toText === "" ? null : toText,
+      offset: offset === 0 ? null : String(offset),
+    });
+  const hasPrev = query.offset > 0;
+  const hasNext = query.offset + query.limit < result.total;
+
+  return (
+    <>
+      <PageHeader title={m["expenses.title"]} total={result.total} messages={m} action={addForm} />
+      {linkHint}
+
+      <form
+        method="get"
+        action="/expenses"
+        role="search"
+        data-testid="filter-bar"
+        className="flex flex-wrap items-end gap-3 rounded-2xl border border-line bg-surface p-4"
+      >
+        {query.orderId === null ? null : <input type="hidden" name="orderId" value={query.orderId} />}
+        {query.vehicleId === null ? null : <input type="hidden" name="vehicleId" value={query.vehicleId} />}
+        {query.driverId === null ? null : <input type="hidden" name="driverId" value={query.driverId} />}
+        <label className="flex min-w-48 flex-1 flex-col gap-1 text-sm">
+          <span className="font-medium">{m["common.search"]}</span>
+          <input name="q" defaultValue={query.q ?? ""} placeholder={m["expenses.search.placeholder"]} data-testid="filter-q" className={SELECT_CLASS} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["expenses.field.category"]}</span>
+          <select name="category" defaultValue={query.category ?? ""} data-testid="filter-category" className={SELECT_CLASS}>
+            <option value="">{m["expenses.filter.allCategories"]}</option>
+            {categories.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["expenses.field.currency"]}</span>
+          <select name="currency" defaultValue={query.currency ?? ""} data-testid="filter-currency" className={SELECT_CLASS}>
+            <option value="">{m["expenses.filter.allCurrencies"]}</option>
+            {currencies.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["expenses.filter.source"]}</span>
+          <select name="source" defaultValue={query.source} data-testid="filter-source" className={SELECT_CLASS}>
+            {SOURCE_FILTERS.map((value) => (
+              <option key={value} value={value}>
+                {m[SOURCE_FILTER_KEYS[value]]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["expenses.filter.from"]}</span>
+          <input type="date" name="from" defaultValue={fromText} data-testid="filter-from" className={SELECT_CLASS} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">{m["expenses.filter.to"]}</span>
+          <input type="date" name="to" defaultValue={toText} data-testid="filter-to" className={SELECT_CLASS} />
+        </label>
+        <button type="submit" className="h-10 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink hover:brightness-95">
+          {m["common.apply"]}
+        </button>
+        <Link href="/expenses" className="flex h-10 items-center px-2 text-sm text-muted underline underline-offset-2 hover:text-ink">
+          {m["common.reset"]}
+        </Link>
+      </form>
+
+      {result.totals.length === 0 ? null : (
+        <section data-testid="expense-totals" className="grid gap-4 md:grid-cols-2">
+          {result.totals.map((entry) => (
+            <div key={entry.currency} data-testid={`totals-${entry.currency}`} className={CARD_CLASS}>
+              <p className="text-sm text-muted">{fillTemplate(m["expenses.totals"], { currency: entry.currency })}</p>
+              <p className="text-2xl font-bold">{formatMoney(entry.totalMinor, entry.currency, locale)}</p>
+              <div className="flex flex-wrap gap-2">
+                {entry.byCategory.map((row) => (
+                  <Badge key={row.category} tone="muted">
+                    {m[CATEGORY_KEYS[row.category]]}: {formatMoney(row.totalMinor, entry.currency, locale)}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {result.items.length === 0 ? (
+        <NoResults messages={m} resetHref="/expenses" />
+      ) : (
+        <CardList>
+          {result.items.map((expense) => {
+            const manual = expense.source === null;
+            const showEdit = manual && canEdit && writable;
+            const showDelete = manual && canDelete && writable;
+            const initial: ExpenseFormValues = {
+              category: expense.category,
+              amount: amountInput(expense.amountMinor, expense.currency),
+              currency: expense.currency,
+              incurredAt: dayOf(expense.incurredAt),
+              description: expense.description ?? "",
+              vehicleId: expense.vehicleId ?? "",
+              driverId: expense.driverId ?? "",
+            };
+            return (
+              <li key={expense.id} data-testid="expense-card" data-source={expense.source ?? "manual"} className={CARD_CLASS}>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-2xl font-bold" data-testid="expense-amount">
+                      {formatMoney(expense.amountMinor, expense.currency, locale)}
+                    </p>
+                    <p className="text-sm text-muted">{dayOf(expense.incurredAt)}</p>
+                  </div>
+                  <Badge tone="muted">{m[CATEGORY_KEYS[expense.category]]}</Badge>
+                </div>
+                {expense.description === null ? null : <p className="text-sm">{expense.description}</p>}
+                <div className="flex flex-wrap gap-2">
+                  {expense.source === null ? null : (
+                    <Badge tone="warning" testId="expense-source">
+                      {m[SOURCE_KEYS[expense.source]]}
+                    </Badge>
+                  )}
+                  {expense.orderNumber === null ? null : <Badge tone="muted">{fillTemplate(m["expenses.order"], { number: expense.orderNumber })}</Badge>}
+                  {expense.vehiclePlate === null ? null : <Badge tone="muted">{formatPlate(expense.vehiclePlate)}</Badge>}
+                  {expense.driverName === null ? null : <Badge tone="muted">{expense.driverName}</Badge>}
+                </div>
+                {showEdit || showDelete ? (
+                  <div className="flex flex-wrap items-start gap-4">
+                    {showEdit ? (
+                      <ExpenseForm
+                        variant="link"
+                        endpoint={`/api/expenses/${expense.id}`}
+                        method="PATCH"
+                        initial={initial}
+                        orderId={null}
+                        categories={categories}
+                        currencies={currencies}
+                        vehicles={withCurrent(
+                          vehicleOptions,
+                          expense.vehicleId,
+                          expense.vehiclePlate === null ? null : formatPlate(expense.vehiclePlate),
+                        )}
+                        drivers={withCurrent(driverOptions, expense.driverId, expense.driverName)}
+                        errors={errors}
+                        labels={{ ...formLabels, open: m["common.edit"] }}
+                        testId={`edit-expense-${expense.id}`}
+                      />
+                    ) : null}
+                    {showDelete ? (
+                      <DeleteExpenseButton
+                        endpoint={`/api/expenses/${expense.id}`}
+                        errors={errors}
+                        labels={{ delete: m["expenses.delete"], ask: m["expenses.delete.ask"], cancel: m["common.cancel"] }}
+                        testId={`delete-expense-${expense.id}`}
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </CardList>
+      )}
+
+      {hasPrev || hasNext ? (
+        <nav data-testid="pagination" className="flex items-center justify-between text-sm">
+          {hasPrev ? (
+            <Link href={hrefFor(Math.max(0, query.offset - query.limit))} className="font-semibold underline underline-offset-2">
+              {m["expenses.prev"]}
+            </Link>
+          ) : (
+            <span />
+          )}
+          {hasNext ? (
+            <Link href={hrefFor(query.offset + query.limit)} className="font-semibold underline underline-offset-2">
+              {m["expenses.next"]}
+            </Link>
+          ) : null}
+        </nav>
+      ) : null}
+    </>
+  );
 }

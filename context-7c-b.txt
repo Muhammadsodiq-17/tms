@@ -1,97 +1,5 @@
-﻿
 
-===== src\server\plans\deps.ts =====
-import { prisma } from "@/lib/prisma";
-import { hasFeature as hasFeatureWith } from "./entitlements";
-import type { EntitlementDeps, Feature } from "./ports";
-import { createPrismaEntitlementRepo } from "./prisma-repos";
-
-let cached: EntitlementDeps | undefined;
-
-/** Composition root of the plans module. Nothing touches the database until the first call. */
-export function getEntitlementDeps(): EntitlementDeps {
-  if (cached !== undefined) return cached;
-  cached = {
-    entitlements: createPrismaEntitlementRepo(prisma),
-    now: () => new Date(),
-  };
-  return cached;
-}
-
-/** The gate every gated module calls: `hasFeature(companyId, "gps")`. companyId comes from the session or a verified key. */
-export function hasFeature(companyId: string, feature: Feature): Promise<boolean> {
-  return hasFeatureWith(getEntitlementDeps(), companyId, feature);
-}
-
-===== src\server\auth\guards.ts =====
-import type { PermissionAction, PermissionArea, Role } from "@prisma/client";
-import { ApiError } from "@/server/http";
-import type { PermissionEngine } from "@/server/permissions/engine";
-import type { UserRecord, UserRepo } from "@/server/ports";
-import { readSessionToken, type SessionStore } from "./session";
-
-export interface GuardDeps {
-  readonly sessions: SessionStore;
-  readonly users: UserRepo;
-  readonly engine: PermissionEngine;
-}
-
-export interface CompanyContext {
-  readonly user: UserRecord;
-  readonly companyId: string;
-}
-
-export interface AuthContext {
-  readonly userId: string;
-  readonly role: Role;
-  readonly companyId: string;
-}
-
-/** 401 without a valid session; the user row is reloaded every time, so a blocked user loses access at once. */
-export async function requireUser(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<UserRecord> {
-  const token = readSessionToken(request);
-  if (token === null) throw new ApiError(401, "UNAUTHENTICATED");
-  const session = await deps.sessions.read(token);
-  if (session === null) throw new ApiError(401, "UNAUTHENTICATED");
-  const user = await deps.users.findById(session.userId);
-  if (user === null || user.status === "PENDING") throw new ApiError(401, "UNAUTHENTICATED");
-  if (user.status === "BLOCKED") {
-    await deps.sessions.destroy(token);
-    throw new ApiError(403, "USER_BLOCKED");
-  }
-  return user;
-}
-
-/** The company always comes from the user row behind the session, never from the request. */
-export async function requireCompany(
-  request: Request,
-  deps: Pick<GuardDeps, "sessions" | "users">,
-): Promise<CompanyContext> {
-  const user = await requireUser(request, deps);
-  if (user.companyId === null) throw new ApiError(403, "NO_COMPANY");
-  return { user, companyId: user.companyId };
-}
-
-/** Usage: `const ctx = await requirePermission("USERS", "EDIT")(request, deps);` */
-export function requirePermission(
-  area: PermissionArea,
-  action: PermissionAction,
-): (request: Request, deps: GuardDeps) => Promise<AuthContext> {
-  return async (request, deps) => {
-    const { user, companyId } = await requireCompany(request, deps);
-    if (!(await deps.engine.can(companyId, user.role, area, action))) throw new ApiError(403, "FORBIDDEN");
-    return { userId: user.id, role: user.role, companyId };
-  };
-}
-
-/** Only the company OWNER, regardless of the matrix (used for editing the matrix itself). */
-export async function requireOwner(request: Request, deps: Pick<GuardDeps, "sessions" | "users">): Promise<AuthContext> {
-  const { user, companyId } = await requireCompany(request, deps);
-  if (user.role !== "OWNER") throw new ApiError(403, "FORBIDDEN");
-  return { userId: user.id, role: user.role, companyId };
-}
-
-===== src\server\http.ts =====
+===== FILE: src\server\http.ts =====
 import { ZodError, z } from "zod";
 import { normalizePhone } from "@/lib/phone";
 
@@ -205,3 +113,200 @@ export const phoneField = z
   .max(32)
   .refine((value) => normalizePhone(value) !== null, { message: "INVALID_PHONE" })
   .transform((value) => normalizePhone(value) ?? "");
+
+===== FILE: src\lib\auth-paths.ts =====
+export const SESSION_COOKIE = "tms_session";
+export const SIGNUP_COOKIE = "tms_signup";
+export const DEFAULT_AFTER_LOGIN_PATH = "/dashboard";
+
+export const PROTECTED_PREFIXES: readonly string[] = [
+  "/dashboard",
+  "/orders",
+  "/cargo-board",
+  "/schedule",
+  "/clients",
+  "/vehicles",
+  "/drivers",
+  "/documents",
+  "/invoices",
+  "/payments",
+  "/expenses",
+  "/payroll",
+  "/fuel",
+  "/maintenance",
+  "/inventory",
+  "/reports",
+  "/calculator",
+  "/routing",
+  "/tracking",
+  "/map",
+  "/driver",
+  "/notifications",
+  "/onboarding",
+  "/settings",
+  "/settings/billing",
+  "/superadmin",
+];
+
+export function isProtectedPath(pathname: string): boolean {
+  return PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
+/** Only same-site relative paths are accepted as a post-login target (blocks open redirects). */
+export function safeNextPath(value: string | null | undefined): string {
+  if (value === null || value === undefined) return DEFAULT_AFTER_LOGIN_PATH;
+  if (value.length > 300 || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+    return DEFAULT_AFTER_LOGIN_PATH;
+  }
+  if (value === "/api" || value.startsWith("/api/")) return DEFAULT_AFTER_LOGIN_PATH;
+  if ([...value].some((char) => char.charCodeAt(0) < 32)) return DEFAULT_AFTER_LOGIN_PATH;
+  return value;
+}
+
+===== FILE: src\lib\nav\menu.ts =====
+import type { Feature } from "@/server/plans/ports";
+
+export type MenuGroupId = "main" | "operations" | "resources" | "finance" | "advanced";
+
+export type MenuItemId =
+  | "dashboard" | "driver"
+  | "orders" | "clients" | "cargoBoard" | "schedule"
+  | "drivers" | "vehicles" | "map" | "inventory"
+  | "documents" | "invoices" | "payments" | "expenses" | "payroll" | "calculator"
+  | "reports" | "routing" | "company" | "billing";
+
+export interface MenuItem {
+  id: MenuItemId;
+  group: MenuGroupId;
+  href: string;
+  /** false until the page exists. */
+  available: boolean;
+  feature?: Feature;
+}
+
+export const UPGRADE_HREF = "/settings/billing";
+
+const GROUP_ORDER: readonly MenuGroupId[] = ["main", "operations", "resources", "finance", "advanced"];
+
+export const MENU_ITEMS: readonly MenuItem[] = [
+  { id: "dashboard", group: "main", href: "/dashboard", available: true },
+  { id: "driver", group: "main", href: "/driver", available: true },
+  { id: "orders", group: "operations", href: "/orders", available: true },
+  { id: "clients", group: "operations", href: "/clients", available: true },
+  { id: "cargoBoard", group: "operations", href: "/cargo-board", available: false },
+  { id: "schedule", group: "operations", href: "/schedule", available: false },
+  { id: "drivers", group: "resources", href: "/drivers", available: true },
+  { id: "vehicles", group: "resources", href: "/vehicles", available: true },
+  { id: "map", group: "resources", href: "/map", available: true, feature: "gps" },
+  { id: "inventory", group: "resources", href: "/inventory", available: true, feature: "inventory" },
+  { id: "documents", group: "finance", href: "/documents", available: true },
+  { id: "invoices", group: "finance", href: "/invoices", available: true },
+  { id: "payments", group: "finance", href: "/payments", available: true },
+  { id: "expenses", group: "finance", href: "/expenses", available: true },
+  { id: "payroll", group: "finance", href: "/payroll", available: false },
+  { id: "calculator", group: "finance", href: "/calculator", available: false },
+  { id: "reports", group: "advanced", href: "/reports", available: false, feature: "analytics" },
+  { id: "routing", group: "advanced", href: "/routing", available: true, feature: "routing" },
+  { id: "company", group: "advanced", href: "/company", available: false },
+  { id: "billing", group: "advanced", href: UPGRADE_HREF, available: true },
+];
+
+export interface MenuAccess {
+  /** Server-side answer from the permission engine. */
+  can(id: MenuItemId): Promise<boolean>;
+  has(feature: Feature): Promise<boolean>;
+}
+
+export interface ResolvedItem {
+  id: MenuItemId;
+  href: string;
+  locked: boolean;
+}
+
+export interface ResolvedGroup {
+  id: MenuGroupId;
+  items: ResolvedItem[];
+}
+
+export async function resolveMenu(
+  access: MenuAccess,
+  items: readonly MenuItem[] = MENU_ITEMS,
+): Promise<ResolvedGroup[]> {
+  const resolved = await Promise.all(
+    items.map(async (item) => {
+      if (!item.available || !(await access.can(item.id))) return null;
+      const locked = item.feature !== undefined && !(await access.has(item.feature));
+      return { id: item.id, group: item.group, href: locked ? UPGRADE_HREF : item.href, locked };
+    }),
+  );
+
+  return GROUP_ORDER.map((group) => ({
+    id: group,
+    items: resolved.flatMap((item) =>
+      item !== null && item.group === group ? [{ id: item.id, href: item.href, locked: item.locked }] : [],
+    ),
+  })).filter((group) => group.items.length > 0);
+}
+
+/** The first four allowed items by priority; the fifth tab is always "More". */
+const TAB_PRIORITY: readonly MenuItemId[] = [
+  "dashboard", "orders", "clients", "vehicles", "driver", "drivers", "documents", "expenses",
+];
+
+export function bottomTabs(groups: readonly ResolvedGroup[]): ResolvedItem[] {
+  const open = groups.flatMap((group) => group.items).filter((item) => !item.locked);
+  return TAB_PRIORITY.flatMap((id) => open.filter((item) => item.id === id)).slice(0, 4);
+}
+
+===== FILE: src\server\plans\writable.ts =====
+import { requireCompany, type GuardDeps } from "@/server/auth/guards";
+import { assertWritable } from "./entitlements";
+import type { EntitlementRepo } from "./ports";
+
+export interface WritableDeps extends Pick<GuardDeps, "sessions" | "users"> {
+  readonly now?: () => Date;
+  /** Module deps without entitlements are not checked: requireWritable does nothing for them. */
+  readonly entitlements?: EntitlementRepo;
+}
+
+/**
+ * Opt-in write block for an expired company. Call it right after the permission check:
+ *   const ctx = await requirePermission("VEHICLES", "EDIT")(request, deps);
+ *   await requireWritable(request, deps, ctx);
+ * The company comes from the verified ctx or from the session, never from the request.
+ * Throws 402 SUBSCRIPTION_EXPIRED (or NO_SUBSCRIPTION). Reads are never blocked.
+ */
+export async function requireWritable(
+  request: Request,
+  deps: WritableDeps,
+  ctx?: { readonly companyId: string },
+): Promise<void> {
+  const entitlements = deps.entitlements;
+  if (entitlements === undefined) return;
+  const companyId = ctx?.companyId ?? (await requireCompany(request, deps)).companyId;
+  await assertWritable({ entitlements, now: deps.now ?? (() => new Date()) }, companyId);
+}
+
+===== FILE: src\server\plans\deps.ts =====
+import { prisma } from "@/lib/prisma";
+import { hasFeature as hasFeatureWith } from "./entitlements";
+import type { EntitlementDeps, Feature } from "./ports";
+import { createPrismaEntitlementRepo } from "./prisma-repos";
+
+let cached: EntitlementDeps | undefined;
+
+/** Composition root of the plans module. Nothing touches the database until the first call. */
+export function getEntitlementDeps(): EntitlementDeps {
+  if (cached !== undefined) return cached;
+  cached = {
+    entitlements: createPrismaEntitlementRepo(prisma),
+    now: () => new Date(),
+  };
+  return cached;
+}
+
+/** The gate every gated module calls: `hasFeature(companyId, "gps")`. companyId comes from the session or a verified key. */
+export function hasFeature(companyId: string, feature: Feature): Promise<boolean> {
+  return hasFeatureWith(getEntitlementDeps(), companyId, feature);
+}
+

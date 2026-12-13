@@ -1,3 +1,4 @@
+import { recordAudit } from "@/server/audit/log";
 import { reportMessages } from "@/lib/i18n/report-messages";
 import type { AppLocale } from "@/lib/i18n/locales";
 import { requireCompany } from "@/server/auth/guards";
@@ -128,6 +129,7 @@ export function handleExport(request: Request, deps: ReportsDeps): Promise<Respo
       anchor,
     });
     const filename = `report-${dashboard.period.key}.${format}`;
+    await recordAudit(request, deps, { companyId: access.companyId, actorId: access.userId, actorRole: null, action: "export.report", entityType: "Report", entityId: null, after: { format, period: dashboard.period.key } });
 
     if (format === "pdf") {
       // The PDF fonts have no Cyrillic: Russian users get the English labels.

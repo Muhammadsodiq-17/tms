@@ -1,3 +1,4 @@
+import { recordAudit } from "@/server/audit/log";
 import { z } from "zod";
 import { SIGNUP_COOKIE } from "@/lib/auth-paths";
 import { ApiError, assertSameOrigin, getClientIp, handle, jsonResponse, phoneField, readJson } from "@/server/http";
@@ -110,6 +111,7 @@ export function handleVerifyOtp(request: Request, deps: AppDeps): Promise<Respon
     const now = deps.now();
     if (body.inviteToken !== undefined) {
       const user = await loginWithInvite(deps, body.inviteToken, body.phone, now);
+      await recordAudit(request, deps, { companyId: user.companyId, actorId: user.id, actorRole: user.role, action: "auth.login", entityType: "User", entityId: user.id });
       return startSession(deps, user, 200);
     }
 
@@ -117,6 +119,7 @@ export function handleVerifyOtp(request: Request, deps: AppDeps): Promise<Respon
     if (existing === null) return startSignup(deps, body.phone);
     assertCanLogin(existing, now);
     const user = await deps.users.completeLogin(existing.id, { now });
+    await recordAudit(request, deps, { companyId: user.companyId, actorId: user.id, actorRole: user.role, action: "auth.login", entityType: "User", entityId: user.id });
     return startSession(deps, user, 200);
   });
 }

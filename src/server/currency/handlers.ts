@@ -1,3 +1,4 @@
+import { recordAudit } from "@/server/audit/log";
 import { z } from "zod";
 import { CURRENCIES, formatRate, isCurrencyCode, minorToJson } from "@/lib/money";
 import { requirePermission } from "@/server/auth/guards";
@@ -79,6 +80,7 @@ export function handleSetRate(request: Request, deps: CurrencyDeps): Promise<Res
       { companyId: ctx.companyId, userId: ctx.userId },
       { currency: body.currency, rate: body.rate, reason: body.reason === undefined || body.reason === "" ? null : body.reason },
     );
+    if (result.changed) await recordAudit(request, deps, { companyId: ctx.companyId, actorId: ctx.userId, actorRole: ctx.role, action: "currency.rate.update", entityType: "ExchangeRate", entityId: null, after: { currency: body.currency, rate: String(body.rate), reason: body.reason ?? null } });
     return jsonResponse({ changed: result.changed, rate: rateJson(result.rate) });
   });
 }

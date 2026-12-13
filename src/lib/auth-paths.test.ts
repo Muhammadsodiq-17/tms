@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_AFTER_LOGIN_PATH, isProtectedPath, safeNextPath } from "./auth-paths";
 
 describe("isProtectedPath", () => {
-  it.each(["/dashboard", "/dashboard/x", "/orders/123", "/expenses", "/expenses/abc", "/settings/permissions", "/settings/billing", "/superadmin", "/calculator", "/calculator/x"])(
+  it.each(["/dashboard", "/dashboard/x", "/orders/123", "/expenses", "/expenses/abc", "/settings/permissions", "/settings/billing", "/superadmin", "/calculator", "/calculator/x", "/payroll", "/payroll/x"])(
     "protects %s",
     (path) => expect(isProtectedPath(path)).toBe(true),
   );
 
-  it.each(["/", "/login", "/track/abc", "/verify/abc", "/api/auth/me", "/ordersx", "/expensesx", "/dashboards"])(
+  it.each(["/", "/login", "/track/abc", "/verify/abc", "/api/auth/me", "/ordersx", "/expensesx", "/dashboards", "/payrolls"])(
     "leaves %s public",
     (path) => expect(isProtectedPath(path)).toBe(false),
   );

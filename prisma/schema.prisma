@@ -728,10 +728,11 @@ model PayrollEntry {
   updatedAt       DateTime  @updatedAt
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  driver  Driver  @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  driver  Driver  @relation(fields: [driverId], references: [id], onDelete: NoAction)
 
   @@unique([companyId, driverId, periodStart, periodEnd])
   @@index([companyId, periodStart])
+  @@index([companyId, driverId, periodStart])
 }
 
 // ───────────────────────── Finance: billing ─────────────────────────

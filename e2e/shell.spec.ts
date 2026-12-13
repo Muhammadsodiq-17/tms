@@ -104,7 +104,7 @@ test.describe("app shell for the demo owner", () => {
     await page.getByTestId("tab-more").click();
     await expect(sheet).toBeVisible();
     await expect(sheet.getByTestId("menu-documents")).toBeVisible();
-    await expect(sheet.getByTestId("menu-payroll")).toHaveCount(0);
+    await expect(sheet.getByTestId("menu-cargoBoard")).toHaveCount(0);
     await expect(sheet.getByTestId("menu-driver")).toHaveCount(0);
 
     await sheet.getByTestId("menu-clients").click();

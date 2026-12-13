@@ -63,8 +63,9 @@ describe("menu visibility per role", () => {
     expect(await menuFor("OWNER", [])).toEqual(all);
   });
 
-  it("shows nothing granted by the matrix when the matrix is empty", async () => {
-    expect(await menuFor("DISPATCHER", [])).toEqual([]);
-    expect(await menuFor("DRIVER", [])).toEqual(["driver"]);
+  it("shows only matrix-free pages when the matrix is empty", async () => {
+    const free = (ids: string[]): string[] => MENU_ITEMS.filter((item) => item.available && ids.includes(item.id)).map((item) => item.id);
+    expect(await menuFor("DISPATCHER", [])).toEqual(free(["company"]));
+    expect(await menuFor("DRIVER", [])).toEqual(free(["company", "driver"]));
   });
 });

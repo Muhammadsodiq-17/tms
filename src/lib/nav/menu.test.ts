@@ -17,7 +17,7 @@ describe("resolveMenu", () => {
   });
 
   it("hides unbuilt pages even when allowed", async () => {
-    expect(await ids(access(["payroll", "calculator"]))).toEqual([]);
+    expect(await ids(access(["cargoBoard", "schedule"]))).toEqual([]);
   });
 
   it("sends a missing add-on to billing", async () => {

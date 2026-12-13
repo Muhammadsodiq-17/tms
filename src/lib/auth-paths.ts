@@ -29,6 +29,7 @@ export const PROTECTED_PREFIXES: readonly string[] = [
   "/settings",
   "/settings/billing",
   "/superadmin",
+  "/admin",
 ];
 
 export function isProtectedPath(pathname: string): boolean {

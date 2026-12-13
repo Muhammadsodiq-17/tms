@@ -1,0 +1,33 @@
+import { AddOnCode, LeadStatus } from "@prisma/client";
+import { headers } from "next/headers";
+import { notFound } from "next/navigation";
+import { AdminPanel } from "@/components/app/admin-panel";
+import { appMessages } from "@/lib/i18n/app-messages";
+import { requireSuperadmin } from "@/server/auth/require-superadmin";
+import { getDeps } from "@/server/deps";
+import { ApiError } from "@/server/http";
+
+export default async function AdminPage() {
+  const cookie = (await headers()).get("cookie") ?? "";
+  const deps = getDeps();
+  let userId: string;
+  try {
+    ({ userId } = await requireSuperadmin(new Request("http://internal/admin", { headers: { cookie } }), deps));
+  } catch (error) {
+    if (error instanceof ApiError) notFound();
+    throw error;
+  }
+  const m = appMessages[(await deps.users.findById(userId))?.locale ?? "uz"];
+  const t = {
+    search: m["admin.search"], block: m["admin.block"], unblock: m["admin.unblock"], blocked: m["admin.blocked"],
+    reason: m["admin.reason"], plan: m["admin.plan"], change: m["admin.change"], addons: m["admin.addons"],
+    on: m["admin.on"], off: m["admin.off"], leads: m["admin.leads"], prev: m["admin.prev"],
+    next: m["admin.next"], error: m["admin.error"],
+  };
+  return (
+    <>
+      <h1 className="mb-4 text-2xl font-bold text-ink">{m["admin.title"]}</h1>
+      <AdminPanel t={t} codes={Object.values(AddOnCode)} statuses={Object.values(LeadStatus)} />
+    </>
+  );
+}

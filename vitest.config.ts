@@ -7,7 +7,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "tests/**/*.test.ts"],
     env: {
       DATABASE_URL: "postgresql://test:test@localhost:5432/test",
       REDIS_URL: "redis://localhost:6379",

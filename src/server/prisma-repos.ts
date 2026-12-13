@@ -16,6 +16,7 @@ const userSelect = {
   email: true,
   locale: true,
   inviteExpiresAt: true,
+  company: { select: { isActive: true } },
 } satisfies Prisma.UserSelect;
 
 type UserRow = Prisma.UserGetPayload<{ select: typeof userSelect }>;
@@ -25,7 +26,7 @@ function toRecord(row: UserRow): UserRecord {
     id: row.id,
     companyId: row.companyId,
     role: row.role,
-    status: row.status,
+    status: row.company?.isActive === false ? "BLOCKED" : row.status,
     fullName: row.fullName,
     phone: row.phone,
     email: row.email,

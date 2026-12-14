@@ -14,7 +14,7 @@ const ROUTES = readdirSync(ROOT, { recursive: true, encoding: "utf8" })
   .map((file) => file.slice(0, -"/route.ts".length));
 
 // No session by design. Each has its own check (OTP, signup ticket, QR token, webhook secret).
-const PUBLIC = ["auth/request-otp", "auth/verify-otp", "auth/logout", "company", "public/verify/[qrToken]", "telegram/webhook"];
+const PUBLIC = ["health", "auth/request-otp", "auth/verify-otp", "auth/logout", "company", "public/verify/[qrToken]", "telegram/webhook"];
 // Any signed-in user, or an API key: no role check expected.
 const NO_ROLE_CHECK = ["auth/me", "me/preferences", "notifications", "notifications/preferences", "push/subscribe", "telegram/link", "tour", "gps/ingest"];
 

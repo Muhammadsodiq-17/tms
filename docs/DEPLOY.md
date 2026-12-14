@@ -73,8 +73,10 @@ $b = New-Object byte[] 24; [System.Security.Cryptography.RandomNumberGenerator]:
 ($b | ForEach-Object { $_.ToString("x2") }) -join ""
 ```
 
-**While `SMS_PROVIDER=stub`, no real SMS is sent.** Do not expose the instance to real users until you have confirmed
-how sign-in behaves in production with the stub (see `docs/RELEASE_CHECKLIST.md`).
+**While `SMS_PROVIDER=stub`, nobody can sign in to a production instance.** The stub refuses to send when
+`NODE_ENV=production`: requesting a code answers `SMS_UNAVAILABLE` (503) and nothing is logged. A live SMS provider
+(Part 15) is required before anyone can use a production deployment. Compose forces `NODE_ENV=production`, so this
+applies to every instance started from `docker-compose.prod.yml`.
 
 ## 3. First deploy
 

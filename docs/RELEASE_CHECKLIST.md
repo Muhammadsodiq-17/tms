@@ -19,8 +19,9 @@ Never flip several `*_PROVIDER` variables in one release. For each of `EMAIL_PRO
 
 ## 2. Sign-in and demo data
 
-- [ ] With `SMS_PROVIDER=stub`, no real SMS goes out. Confirm how OTP sign-in behaves in production with the stub
-      and that the development OTP used by the e2e tests is not accepted for real accounts.
+- [ ] `SMS_PROVIDER=live` works (Part 15). The stub refuses to send when `NODE_ENV=production` (requesting a code
+      answers `SMS_UNAVAILABLE`, 503), so a production instance with `SMS_PROVIDER=stub` cannot be signed in to.
+- [ ] A real code arrives on a real phone and signs in an existing account and creates a new company.
 - [ ] `prisma db seed` was not run in production; no demo company or accounts exist; `SEED_DEMO_PASSWORD` is unset.
 - [ ] The session cookie is sent with the `Secure` flag when `APP_URL` is `https://`.
 

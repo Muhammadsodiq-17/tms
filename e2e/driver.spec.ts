@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { Redis } from "ioredis";
 import { SESSION_COOKIE } from "../src/lib/auth-paths";
+import { apiJson } from "./helpers/api";
 
 const E2E_DATABASE_URL = "postgresql://e2e:e2e@localhost:5432/yolnoma_e2e";
 const E2E_REDIS_URL = "redis://localhost:6379";
@@ -134,4 +135,73 @@ test("driver shares location, finishes the trip and sharing ends", async ({ page
     await expect(status).toHaveAttribute("data-status", expected);
   }
   await expect(page.getByTestId("share-toggle")).toHaveCount(0);
+});
+
+test("a driver sees and changes only their own order", async ({ page, context, baseURL }) => {
+  db ??= new PrismaClient({ datasourceUrl: E2E_DATABASE_URL });
+  redis ??= new Redis(E2E_REDIS_URL);
+  const prisma = db;
+  const suffix = randomBytes(4).toString("hex");
+
+  const mine = await seedDriver(prisma, redis);
+  const foreign = await seedDriver(prisma, redis); // another company with its own driver and order
+
+  // A colleague in the SAME company: another driver with another order.
+  const [client, category, kind] = await Promise.all([
+    prisma.client.findFirstOrThrow({ where: { companyId: mine.companyId } }),
+    prisma.cargoCategory.findFirstOrThrow({ where: { companyId: mine.companyId } }),
+    prisma.vehicleKind.findFirstOrThrow({ where: { companyId: mine.companyId } }),
+  ]);
+  const colleague = await prisma.driver.create({
+    data: {
+      companyId: mine.companyId,
+      fullName: `E2E Colleague ${suffix}`,
+      phone: `+99893${randomInt(1_000_000, 9_999_999)}`,
+    },
+  });
+  const colleagueVehicle = await prisma.vehicle.create({
+    data: { companyId: mine.companyId, kindId: kind.id, plate: `COL${suffix}`, capacityKg: 1000 },
+  });
+  const colleagueOrder = await prisma.order.create({
+    data: {
+      companyId: mine.companyId,
+      number: `E2E-COL-${suffix}`,
+      type: "LOCAL",
+      status: "ASSIGNED",
+      clientId: client.id,
+      driverId: colleague.id,
+      vehicleId: colleagueVehicle.id,
+      cargoCategoryId: category.id,
+      cargoDescription: `Colleague secret ${suffix}`,
+      weightKg: 100,
+      priceMinor: 0n,
+      currency: "UZS",
+      originCity: `ColleagueCity${suffix}`,
+      destinationCity: "Samarqand",
+      plannedPickupAt: new Date(),
+      plannedDeliveryAt: new Date(Date.now() + 86_400_000),
+    },
+  });
+  const foreignOrder = await prisma.order.findFirstOrThrow({ where: { companyId: foreign.companyId } });
+  const secrets = [colleagueOrder.number, `Colleague secret ${suffix}`, `ColleagueCity${suffix}`, foreignOrder.number];
+
+  await context.addCookies([{ name: SESSION_COOKIE, value: mine.token, url: baseURL ?? "" }]);
+  await page.goto("/driver");
+  await expect(page.getByTestId("order-status")).toHaveAttribute("data-status", "ASSIGNED");
+  const html = await page.content();
+  for (const secret of secrets) expect(html, `the driver page shows "${secret}"`).not.toContain(secret);
+
+  const list = await apiJson(page, "GET", "/api/orders");
+  const listText = JSON.stringify(list.body);
+  for (const secret of secrets) expect(listText, `/api/orders shows "${secret}" to a driver`).not.toContain(secret);
+
+  for (const order of [colleagueOrder, foreignOrder]) {
+    const read = await apiJson(page, "GET", `/api/orders/${order.id}`);
+    expect(read.status, `GET /api/orders/${order.id}`).toBeGreaterThanOrEqual(400);
+    for (const secret of secrets) expect(JSON.stringify(read.body)).not.toContain(secret);
+
+    const change = await apiJson(page, "PATCH", `/api/orders/${order.id}/status`, { status: "LOADING" });
+    expect(change.status, `PATCH status of ${order.id}`).toBeGreaterThanOrEqual(400);
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe("ASSIGNED");
+  }
 });

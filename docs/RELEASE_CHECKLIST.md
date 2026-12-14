@@ -1,0 +1,69 @@
+# Release checklist
+
+Run through this before every production release, and fully before the first one.
+
+**State today:** all integrations (SMS, e-mail, Telegram, routing, storage) are **stubs** behind env switches.
+Part 15 (live providers) is not done. Nothing below that says "switch to live" can be completed until it is.
+
+## 1. Switch integrations to live one at a time
+
+Never flip several `*_PROVIDER` variables in one release. For each of `EMAIL_PROVIDER`, `TELEGRAM_PROVIDER`,
+`SMS_PROVIDER`, `ROUTING_PROVIDER`, `STORAGE_PROVIDER`:
+
+- [ ] Test it on staging first with real provider credentials (names only in `.env.production`, never in git).
+- [ ] Set that one variable to `live`, restart `app`, run one real end-to-end action through it.
+- [ ] Watch the logs and the provider dashboard for at least a day (failures, rate limits, cost).
+- [ ] Only then start the next integration.
+- [ ] Know the rollback: set the variable back to `stub` and restart `app`.
+- [ ] `TELEGRAM_PROVIDER=live` also needs `TELEGRAM_BOT_TOKEN`; the app refuses to start without it.
+
+## 2. Sign-in and demo data
+
+- [ ] With `SMS_PROVIDER=stub`, no real SMS goes out. Confirm how OTP sign-in behaves in production with the stub
+      and that the development OTP used by the e2e tests is not accepted for real accounts.
+- [ ] `prisma db seed` was not run in production; no demo company or accounts exist; `SEED_DEMO_PASSWORD` is unset.
+- [ ] The session cookie is sent with the `Secure` flag when `APP_URL` is `https://`.
+
+## 3. Rotate secrets
+
+- [ ] `SESSION_SECRET` (check what it protects first; rotating it may sign everyone out).
+- [ ] Postgres password: change it in Postgres and in both `POSTGRES_PASSWORD` and `DATABASE_URL`.
+- [ ] Redis password: both `REDIS_PASSWORD` and `REDIS_URL`.
+- [ ] `TELEGRAM_BOT_TOKEN` and every live provider key, especially any that appeared in a chat, ticket or CI log.
+- [ ] Restart `app` and confirm `/api/health` shows `ok` for the database and Redis.
+
+## 4. Backup test
+
+- [ ] Take a fresh dump, copy it off the host, restore it into a scratch database (`docs/DEPLOY.md`, section 6).
+- [ ] Compare row counts for the main tables and start the app against the restored copy.
+- [ ] Write down how long the restore took and who runs it.
+- [ ] Take a dump immediately before each `prisma db push` on production.
+
+## 5. Document templates
+
+Compare the generated PDFs with the **current official forms**, not with an older copy:
+
+- [ ] TTN (transport waybill): required fields, order, signatures and stamps.
+- [ ] CMR: field numbers and wording against the convention form.
+- [ ] Invoice: seller and buyer identifiers, tax and VAT fields and rates, currency, amount in words, numbering.
+- [ ] Check the uz, ru and en labels and the BigInt minor-unit amounts and rounding on each form.
+- [ ] Record who checked, on what date, and which version of each form.
+
+## 6. Personal data and data localization
+
+The system stores phone numbers (users, drivers, clients), driver names and GPS locations of drivers.
+
+- [ ] Inventory where they live: the Postgres volume, **backups and off-host copies**, Redis sessions, logs.
+- [ ] Inventory what leaves the system: SMS, e-mail and Telegram providers, and routing (coordinates) once live.
+- [ ] Check the current Uzbekistan personal-data law with a lawyer: any requirement to store citizens' data on
+      servers in Uzbekistan, any database registration or notification, and rules on cross-border transfer. I did not
+      verify the current text.
+- [ ] Confirm the hosting country of the app server, database and backup storage satisfies that review.
+- [ ] Decide a legal basis and driver notice or consent for location tracking, and a retention period for GPS
+      points, with a way to delete older ones.
+- [ ] Confirm logs and error reports contain no phone numbers, OTP codes or coordinates.
+
+## 7. Go / no-go
+
+- [ ] CI is green on the release commit (lint, unit, build, typecheck, e2e with no skipped specs, Docker build).
+- [ ] `/api/health` returns `ok` after the deploy, and one manual order-to-invoice walkthrough works.

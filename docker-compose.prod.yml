@@ -1,0 +1,103 @@
+# Production stack: app (custom server + Socket.io), postgres, redis.
+#
+# Run from the repo root on the server. Interpolation (${...}) reads only --env-file, so pass it:
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+# .env.production is never committed (it is covered by .gitignore). Variable names: docs/DEPLOY.md.
+
+name: yolnoma-tms
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: yolnoma-tms:${APP_TAG:-latest}
+    init: true
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+    ports:
+      # Loopback only: a reverse proxy on the host terminates HTTPS and forwards here.
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    logging: *default-logging
+
+  # One-off job: applies prisma/schema.prisma with `prisma db push` (there is no migrations folder).
+  # Build the image first, then run it by hand BEFORE starting a new app version (docs/DEPLOY.md).
+  schema:
+    profiles: ["tools"]
+    image: yolnoma-tms:${APP_TAG:-latest}
+    pull_policy: never
+    restart: "no"
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      CHECKPOINT_DISABLE: "1"
+    command: ["node_modules/.bin/prisma", "db", "push", "--skip-generate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env.production}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env.production}
+    volumes:
+      - tms_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      # redis-cli reads REDISCLI_AUTH, so the healthcheck authenticates without a password in its arguments.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env.production}
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --requirepass "$$REDISCLI_AUTH"
+    volumes:
+      - tms_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+
+volumes:
+  tms_postgres_data:
+  tms_redis_data:

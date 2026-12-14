@@ -21,6 +21,7 @@
 ### PUBLIC (no session expected)
 | Route | Reason |
 |---|---|
+| health | Readiness probe for Docker and uptime monitors; answers only ok/fail per dependency, no error text |
 | auth/request-otp | Starts sign-in; rate limited |
 | auth/verify-otp | Completes sign-in; checks the code |
 | auth/logout | Must work without a valid session |

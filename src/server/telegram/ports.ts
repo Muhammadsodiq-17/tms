@@ -1,6 +1,7 @@
 import type { DriverTarget } from "@/lib/driver/sharing";
 import type { DriverActor, DriverDeps } from "@/server/driver/handlers";
 import type { RateLimiter } from "@/server/gps/rate-limit";
+import type { WebhookLog } from "@/server/integrations/webhook-log";
 import type { TelegramProvider } from "./provider";
 
 export type ClaimResult = { ok: true; companyId: string; userId: string } | { ok: false; reason: "INVALID" | "TAKEN" };
@@ -20,6 +21,8 @@ export interface TelegramDeps extends DriverDeps {
   readonly repo: TelegramRepo;
   readonly telegram: TelegramProvider;
   readonly limiter: RateLimiter;
+  /** Idempotency by update_id. Always set in production. */
+  readonly webhooks?: WebhookLog;
   /** Goes through the orders module, so the transition rules stay in one place. */
   moveStatus(actor: DriverActor, orderId: string, target: DriverTarget): Promise<void>;
 }

@@ -7,6 +7,7 @@ import { changeStatus } from "@/server/orders/service";
 import type { TelegramDeps } from "./ports";
 import { createPrismaTelegramRepo } from "./prisma-repo";
 import { createTelegramProvider } from "./provider";
+import { createPrismaWebhookLog } from "@/server/integrations/webhook-log";
 
 let cached: TelegramDeps | undefined;
 
@@ -24,6 +25,7 @@ export function getTelegramDeps(): TelegramDeps {
     orders: base.orders,
     drivers: base.drivers,
     repo: createPrismaTelegramRepo(prisma),
+    webhooks: createPrismaWebhookLog(prisma),
     telegram: createTelegramProvider(getEnv().TELEGRAM_PROVIDER),
     limiter: createRedisLimiter(getRedis, "rate:tgbot", BOT_LIMIT, 60_000),
     async moveStatus(actor, orderId, target) {

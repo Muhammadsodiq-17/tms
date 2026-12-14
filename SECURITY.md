@@ -27,7 +27,7 @@
 | auth/logout | Must work without a valid session |
 | company | Signup; needs a signup ticket |
 | public/verify/[qrToken] | QR document check by token |
-| telegram/webhook | Called by Telegram; secret check to verify |
+| telegram/webhook | Called by Telegram; `X-Telegram-Bot-Api-Secret-Token` compared in constant time, `update_id` processed once |
 
 ### NO_ROLE_CHECK (anonymous calls are still tested)
 | Route | Reason |

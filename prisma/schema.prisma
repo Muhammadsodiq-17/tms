@@ -1187,6 +1187,18 @@ model NotificationPreference {
   @@index([companyId])
 }
 
+/// Platform-level, ids and statuses only. Kept 30 days.
+model WebhookLog {
+  id         String   @id @default(cuid())
+  provider   String
+  eventId    String
+  status     String
+  receivedAt DateTime @default(now())
+
+  @@unique([provider, eventId])
+  @@index([receivedAt])
+}
+
 model TelegramLink {
   id                 String    @id @default(cuid())
   companyId          String

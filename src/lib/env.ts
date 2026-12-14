@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { missingSecrets } from "../server/integrations/registry";
 
 const providerMode = z.enum(["stub", "live"]);
 
@@ -14,13 +15,19 @@ const envSchema = z
     SMS_PROVIDER: providerMode.default("stub"),
     EMAIL_PROVIDER: providerMode.default("stub"),
     TELEGRAM_PROVIDER: providerMode.default("stub"),
+    PUSH_PROVIDER: providerMode.default("stub"),
+    TELEGRAM_WEBHOOK_SECRET: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{16,256}$/, "must be 16-256 characters: A-Z a-z 0-9 _ -")
+      .optional(),
     ROUTING_PROVIDER: providerMode.default("stub"),
     STORAGE_PROVIDER: providerMode.default("stub"),
     TELEGRAM_BOT_TOKEN: z.string().min(1).optional(),
   })
-  .refine((value) => value.TELEGRAM_PROVIDER !== "live" || value.TELEGRAM_BOT_TOKEN !== undefined, {
-    message: "is required when TELEGRAM_PROVIDER=live",
-    path: ["TELEGRAM_BOT_TOKEN"],
+  .superRefine((value, ctx) => {
+    for (const { name, modeVar } of missingSecrets(value, value.NODE_ENV === "production")) {
+      ctx.addIssue({ code: "custom", path: [name], message: `is required when ${modeVar}=live` });
+    }
   });
 
 export type Env = z.infer<typeof envSchema>;

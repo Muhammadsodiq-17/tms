@@ -1,3 +1,5 @@
+import { selectProvider } from "@/server/integrations/registry";
+import { createLiveTelegramProvider } from "./live";
 import { createStubTelegramProvider } from "./stub";
 
 export interface IncomingMessage {
@@ -15,18 +17,14 @@ export interface TelegramProvider {
   parseUpdate(body: unknown): IncomingMessage | null;
 }
 
-/**
- * TELEGRAM_PROVIDER = "stub" (default). "live" is not implemented: it needs the provider documentation.
- * Until then sends fail and the webhook stays closed.
- */
+/** TELEGRAM_PROVIDER = "stub" (default) or "live". Without secrets, live stays closed. */
 export function createTelegramProvider(mode: string | undefined): TelegramProvider {
-  if (mode !== "live") return createStubTelegramProvider();
-  return {
-    name: "live",
-    async send() {
-      throw new Error("LIVE_TELEGRAM_NOT_IMPLEMENTED");
-    },
-    verifyWebhook: () => false,
-    parseUpdate: () => null,
-  };
+  return selectProvider<TelegramProvider>(mode, {
+    stub: () => createStubTelegramProvider(),
+    live: () =>
+      createLiveTelegramProvider({
+        token: process.env.TELEGRAM_BOT_TOKEN,
+        webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET,
+      }),
+  });
 }

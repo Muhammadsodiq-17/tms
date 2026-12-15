@@ -1,3 +1,5 @@
+import { selectProvider } from "@/server/integrations/registry";
+
 const MAX_RECORDED = 100;
 
 export interface SmsSender {
@@ -69,12 +71,13 @@ export function createSmsSender(mode: string | undefined): SmsSender {
   };
 }
 
-export function createEmailSender(mode: string | undefined): EmailSender {
-  if (mode !== "live") return createStubEmailSender();
-  return {
-    name: "live",
-    async send() {
-      throw new Error("LIVE_EMAIL_SENDER_NOT_WIRED");
-    },
-  };
+const unwiredEmailSender = (): EmailSender => ({
+  name: "live",
+  async send() {
+    throw new Error("LIVE_EMAIL_SENDER_NOT_WIRED");
+  },
+});
+
+export function createEmailSender(mode: string | undefined, live: () => EmailSender = unwiredEmailSender): EmailSender {
+  return selectProvider<EmailSender>(mode, { stub: createStubEmailSender, live });
 }

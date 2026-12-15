@@ -27,7 +27,7 @@ Create `.env.production` on the server (mode `600`, never committed). Compose re
 | `SESSION_SECRET` | yes | long random value |
 | `SOCKET_CORS_ORIGIN` | yes in practice | set to the same origin as `APP_URL`. The default is `http://localhost:3000`. |
 | `SOCKET_PORT` | no | `server.ts` attaches Socket.io to the main port and does not read it. Leave it unset. |
-| `SMS_PROVIDER`, `EMAIL_PROVIDER`, `TELEGRAM_PROVIDER`, `ROUTING_PROVIDER`, `STORAGE_PROVIDER` | no | `stub` (default) or `live`. **All integrations are still stubs** (Part 15 is not done). |
+| `SMS_PROVIDER`, `EMAIL_PROVIDER`, `TELEGRAM_PROVIDER`, `ROUTING_PROVIDER`, `STORAGE_PROVIDER` | no | `stub` (default) or `live`. Live adapters exist for Telegram and Web push only, see `docs/INTEGRATIONS.md`. |
 | `TELEGRAM_BOT_TOKEN` | only if `TELEGRAM_PROVIDER=live` | |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | yes | used by the `postgres` container and, by hand, inside `DATABASE_URL` |
 | `REDIS_PASSWORD` | yes | used by the `redis` container and, by hand, inside `REDIS_URL` |

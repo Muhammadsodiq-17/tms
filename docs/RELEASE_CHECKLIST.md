@@ -2,8 +2,8 @@
 
 Run through this before every production release, and fully before the first one.
 
-**State today:** all integrations (SMS, e-mail, Telegram, routing, storage) are **stubs** behind env switches.
-Part 15 (live providers) is not done. Nothing below that says "switch to live" can be completed until it is.
+**State today:** Telegram and Web push have live adapters (see `docs/INTEGRATIONS.md`). SMS, e-mail, routing and
+storage have none, so they cannot be switched to live yet.
 
 ## 1. Switch integrations to live one at a time
 

@@ -2,6 +2,7 @@ import { AddOnCode, LeadStatus } from "@prisma/client";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { AdminPanel } from "@/components/app/admin-panel";
+import { IntegrationsPanel } from "@/components/app/integrations-panel";
 import { appMessages } from "@/lib/i18n/app-messages";
 import { requireSuperadmin } from "@/server/auth/require-superadmin";
 import { getDeps } from "@/server/deps";
@@ -28,6 +29,13 @@ export default async function AdminPage() {
     <>
       <h1 className="mb-4 text-2xl font-bold text-ink">{m["admin.title"]}</h1>
       <AdminPanel t={t} codes={Object.values(AddOnCode)} statuses={Object.values(LeadStatus)} />
+      <IntegrationsPanel
+        t={{
+          title: m["admin.int.title"], check: m["admin.int.check"], note: m["admin.int.note"],
+          stub: m["admin.int.stub"], live: m["admin.int.live"], ok: m["admin.int.ok"],
+          fail: m["admin.int.fail"], skipped: m["admin.int.skipped"], error: m["admin.error"],
+        }}
+      />
     </>
   );
 }

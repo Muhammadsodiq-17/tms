@@ -19,7 +19,12 @@ export const INTEGRATIONS: readonly IntegrationDef[] = [
     productionSecrets: ["TELEGRAM_WEBHOOK_SECRET"],
   },
   { id: "email", modeVar: "EMAIL_PROVIDER", secrets: [], productionSecrets: [] },
-  { id: "push", modeVar: "PUSH_PROVIDER", secrets: [], productionSecrets: [] },
+  {
+    id: "push",
+    modeVar: "PUSH_PROVIDER",
+    secrets: ["PUSH_VAPID_PUBLIC_KEY", "PUSH_VAPID_PRIVATE_KEY", "PUSH_VAPID_SUBJECT"],
+    productionSecrets: [],
+  },
   { id: "sms", modeVar: "SMS_PROVIDER", secrets: [], productionSecrets: [] },
   { id: "routing", modeVar: "ROUTING_PROVIDER", secrets: [], productionSecrets: [] },
   { id: "storage", modeVar: "STORAGE_PROVIDER", secrets: [], productionSecrets: [] },

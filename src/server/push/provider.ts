@@ -1,3 +1,5 @@
+import { selectProvider } from "@/server/integrations/registry";
+import { createLivePushProvider, vapidFromEnv } from "./live";
 import { createStubPushProvider } from "./stub";
 
 export interface PushTarget {
@@ -20,13 +22,10 @@ export interface PushProvider {
   send(target: PushTarget, message: PushMessage): Promise<PushResult>;
 }
 
-/** PUSH_PROVIDER = "stub" (default). "live" is not implemented yet and reports FAILED for every send. */
+/** PUSH_PROVIDER = "stub" (default) or "live". Without VAPID keys, live reports FAILED. */
 export function createPushProvider(mode: string | undefined = process.env.PUSH_PROVIDER): PushProvider {
-  if (mode !== "live") return createStubPushProvider();
-  return {
-    name: "live",
-    async send() {
-      return "FAILED";
-    },
-  };
+  return selectProvider<PushProvider>(mode, {
+    stub: () => createStubPushProvider(),
+    live: () => createLivePushProvider(vapidFromEnv(process.env)),
+  });
 }

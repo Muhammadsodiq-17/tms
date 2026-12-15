@@ -16,6 +16,9 @@ const envSchema = z
     EMAIL_PROVIDER: providerMode.default("stub"),
     TELEGRAM_PROVIDER: providerMode.default("stub"),
     PUSH_PROVIDER: providerMode.default("stub"),
+    PUSH_VAPID_PUBLIC_KEY: z.string().optional(),
+    PUSH_VAPID_PRIVATE_KEY: z.string().optional(),
+    PUSH_VAPID_SUBJECT: z.string().optional(),
     TELEGRAM_WEBHOOK_SECRET: z
       .string()
       .regex(/^[A-Za-z0-9_-]{16,256}$/, "must be 16-256 characters: A-Z a-z 0-9 _ -")

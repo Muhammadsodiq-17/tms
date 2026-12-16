@@ -1,13 +1,13 @@
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
-import { middleware } from "./middleware";
+import { proxy } from "./proxy";
 
 function call(path: string, cookie?: string): Response {
   const headers: Record<string, string> = cookie === undefined ? {} : { cookie };
-  return middleware(new NextRequest(`http://localhost:3000${path}`, { headers }));
+  return proxy(new NextRequest(`http://localhost:3000${path}`, { headers }));
 }
 
-describe("middleware", () => {
+describe("proxy", () => {
   it("redirects anonymous visitors from protected pages to /login with the target", () => {
     const response = call("/dashboard");
     expect(response.status).toBe(307);

@@ -73,3 +73,8 @@ The system stores phone numbers (users, drivers, clients), driver names and GPS 
 - Set `OTP_CHANNEL=telegram` and `TELEGRAM_BOT_USERNAME`. In production also set `TELEGRAM_PROVIDER=live` with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`.
 - Register the webhook: `npx tsx scripts/telegram-webhook.ts set https://host`.
 - Check: open the bot, send `/start login`, share your contact, and sign in with the code.
+
+## Telegram sign-in: number recycling (SIM recycling)
+- `TelegramPhone` maps a phone to the Telegram chat that shared it. If an operator gives the number to a new person, sign-in codes still go to the previous owner's chat until the new owner shares their own contact.
+- Decide before launch: expire `TelegramPhone.verifiedAt` (for example after 90 days, ask for the contact again) or accept the risk for the first customers.
+- Tell the first customers that people without Telegram cannot sign in while `OTP_CHANNEL=telegram`.

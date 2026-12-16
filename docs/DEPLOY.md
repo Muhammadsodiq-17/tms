@@ -228,3 +228,10 @@ Use a VM or bare-metal host you control.
 - Set `OTP_CHANNEL=telegram` and `TELEGRAM_BOT_USERNAME`. In production also set `TELEGRAM_PROVIDER=live` with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`.
 - Register the webhook: `npx tsx scripts/telegram-webhook.ts set https://host`.
 - Check: open the bot, send `/start login`, share your contact, and sign in with the code.
+
+## Daily cleanup of the webhook log
+The `WebhookLog` table keeps one row per provider event for idempotency and is purged after 30 days. Nothing runs this automatically, so schedule it once a day on the host (for example 03:00):
+
+    0 3 * * * cd /path/to/tms && docker compose -f docker-compose.prod.yml exec -T app node_modules/.bin/tsx scripts/purge-webhook-logs.ts
+
+Check by running the same command by hand: it prints how many rows were removed.

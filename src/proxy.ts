@@ -6,7 +6,7 @@ import { SESSION_COOKIE, isProtectedPath } from "@/lib/auth-paths";
  * check (session in Redis, user status, permission matrix) runs on the server in the guards,
  * for every API route and every data load.
  */
-export function middleware(request: NextRequest): NextResponse {
+export function proxy(request: NextRequest): NextResponse {
   const { pathname, search } = request.nextUrl;
   if (!isProtectedPath(pathname)) return NextResponse.next();
 

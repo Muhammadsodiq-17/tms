@@ -18,3 +18,4 @@ context-*.txt
 .DS_Store
 Dockerfile
 docker-compose*.yml
+backups/

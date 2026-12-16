@@ -68,7 +68,10 @@
 - Retention, deletion requests and legal basis: to verify.
 
 ## Backups
-- Schedule, encryption and restore testing: to verify.
+- Postgres is dumped daily by `scripts/backup-db.sh` (host cron). Local dumps have mode `600` and are kept 14 days.
+- Copies that leave the server must be encrypted at rest (gpg or an encrypted volume). The key is kept off the server.
+- Restore test: `scripts/restore-check.sh` monthly, and a full restore rehearsal before the first release.
+- Redis (sessions, sign-in codes) is not backed up; losing it signs everyone out.
 
 ## Document templates
 - TTN, CMR and invoice templates must be verified against current official requirements before use.

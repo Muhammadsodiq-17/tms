@@ -150,31 +150,82 @@ APP_TAG=<same tag> $DC up -d app
 A rollback restarts the previous image with `APP_TAG=<old tag> $DC up -d app`. It does not undo a schema push. If the
 push changed the database in a way the old code cannot read, restore the pre-update dump.
 
-## 6. Backups
+## 6. Backup and restore
 
-Postgres holds all business data, including phone numbers and GPS points. Redis holds the sessions: losing it signs
-everyone out but loses no business data. It still runs with the append-only file on.
+Postgres holds all business data, including phone numbers and GPS points. The scripts run on the host from any
+directory and use `.env.production` (override with `ENV_FILE`). The paths below assume the repo is in
+`/opt/yolnoma-tms`.
 
-Nightly dump (cron or a systemd timer), kept 14 days:
+### Nightly backup
 
-```bash
-mkdir -p /var/backups/yolnoma && chmod 700 /var/backups/yolnoma
-cd /opt/yolnoma-tms
-$DC exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > /var/backups/yolnoma/$(date +%F).dump
-find /var/backups/yolnoma -name '*.dump' -mtime +14 -delete
-```
+`scripts/backup-db.sh` writes `backups/tms-YYYYMMDD-HHMMSS.dump` (mode `600`) and, after a successful dump, deletes
+dumps older than 14 days. `BACKUP_DIR` and `BACKUP_KEEP_DAYS` change the defaults. Add to the crontab of a user that
+may run Docker (02:00, server time):
 
-- Copy the dumps off the host. The storage location matters for personal-data rules (see `docs/RELEASE_CHECKLIST.md`).
-- Encrypt dumps before they leave the host (for example with `age` or `gpg`).
-- **An untested backup is not a backup.** Restore into a scratch database regularly:
+    0 2 * * * sh /opt/yolnoma-tms/scripts/backup-db.sh 2>&1 | logger -t tms-backup
 
-```bash
-$DC exec -T postgres createdb -U "$POSTGRES_USER" restore_check
-$DC exec -T postgres pg_restore -U "$POSTGRES_USER" -d restore_check --no-owner < /var/backups/yolnoma/<date>.dump
-$DC exec -T postgres dropdb -U "$POSTGRES_USER" restore_check
-```
+Run it once by hand after installing it. Read the results with `journalctl -t tms-backup`.
 
-(`$POSTGRES_USER` here is the value from your shell; export it from `.env.production` first or type the name.)
+### Copies off the server
+
+A dump on the same disk is lost with the server. Copy each day's dump to another machine, encrypted. Options:
+
+- Encrypt each file with a `gpg` public key, then copy the `.gpg` file (for example with `scp` or `rsync`). Keep the
+  private key off this server, in two safe places. Without it the copies cannot be read.
+
+      gpg --encrypt --recipient <key-id> backups/tms-<timestamp>.dump
+
+- Copy to an encrypted volume (for example LUKS) on a machine you control, over SSH.
+
+The 14-day cleanup covers only the local folder: decide how long off-server copies are kept. Where they are stored
+matters for personal-data rules (see `docs/RELEASE_CHECKLIST.md`).
+
+### Restore into the live database
+
+This **replaces** all current data. Rehearse it on staging first.
+
+    cd /opt/yolnoma-tms
+    DC="docker compose -f docker-compose.prod.yml --env-file .env.production"
+    DUMP=backups/tms-<timestamp>.dump       # decrypt an off-server copy first
+
+    $DC stop app
+    # Save the current state. The long retention stops this run from deleting the dump you are restoring.
+    BACKUP_KEEP_DAYS=3650 sh scripts/backup-db.sh
+    $DC exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+    $DC exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+    $DC exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error' < "$DUMP"
+
+Run the next command **only if the schema changed** since the dump was taken (the app image must be the version you
+are about to start):
+
+    $DC run --rm schema
+
+Then start the app and check it:
+
+    $DC up -d app
+    curl -fsS http://127.0.0.1:3000/api/health
+
+Stop if any step fails. If the current database is too damaged to dump, skip the backup step and keep the volume
+untouched until you have a copy of it.
+
+### Monthly restore check
+
+**An untested backup is not a backup.** `scripts/restore-check.sh` restores the newest dump into the throwaway
+database `tms_restore_check`, prints row counts for `User`, `Company` and `Order`, drops it and prints `OK` or
+`FAIL`. It needs free disk space for a second copy of the database.
+
+    sh scripts/restore-check.sh
+
+Run it on the first working day of each month and compare the counts with what you expect. As a cron reminder:
+
+    0 4 1 * * sh /opt/yolnoma-tms/scripts/restore-check.sh 2>&1 | logger -t tms-restore-check
+
+If a run was killed and left the database behind, the next run fails at `createdb`; drop `tms_restore_check` by hand.
+
+### Redis needs no backup
+
+Redis holds sessions, pending sign-in codes and rate-limit counters. All are disposable: losing Redis logs everyone
+out, users sign in again, and no business data is lost.
 
 ## 7. HTTPS
 
@@ -232,6 +283,6 @@ Use a VM or bare-metal host you control.
 ## Daily cleanup of the webhook log
 The `WebhookLog` table keeps one row per provider event for idempotency and is purged after 30 days. Nothing runs this automatically, so schedule it once a day on the host (for example 03:00):
 
-    0 3 * * * cd /path/to/tms && docker compose -f docker-compose.prod.yml exec -T app node_modules/.bin/tsx scripts/purge-webhook-logs.ts
+    0 3 * * * cd /path/to/tms && docker compose -f docker-compose.prod.yml --env-file .env.production exec -T app node_modules/.bin/tsx scripts/purge-webhook-logs.ts
 
 Check by running the same command by hand: it prints how many rows were removed.

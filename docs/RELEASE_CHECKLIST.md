@@ -33,11 +33,13 @@ Never flip several `*_PROVIDER` variables in one release. For each of `EMAIL_PRO
 - [ ] `TELEGRAM_BOT_TOKEN` and every live provider key, especially any that appeared in a chat, ticket or CI log.
 - [ ] Restart `app` and confirm `/api/health` shows `ok` for the database and Redis.
 
-## 4. Backup test
+## 4. Backups
 
-- [ ] Take a fresh dump, copy it off the host, restore it into a scratch database (`docs/DEPLOY.md`, section 6).
-- [ ] Compare row counts for the main tables and start the app against the restored copy.
-- [ ] Write down how long the restore took and who runs it.
+- [ ] The daily `scripts/backup-db.sh` cron is installed, and today's dump exists in `backups/` with mode `600`.
+- [ ] `sh scripts/restore-check.sh` prints `OK`, and the row counts match what you expect.
+- [ ] Off-server copies are encrypted, and one was decrypted with the key that is kept off the server.
+- [ ] The full restore (`docs/DEPLOY.md`, section 6) was rehearsed on staging and the app started on it.
+- [ ] Write down how long the restore took and who runs it, and who runs the monthly restore check.
 - [ ] Take a dump immediately before each `prisma db push` on production.
 
 ## 5. Document templates

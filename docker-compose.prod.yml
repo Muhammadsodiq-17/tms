@@ -25,9 +25,6 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3000"
-      environment:
-      NODE_ENV: production
-      PORT: "3000"
       OTP_CHANNEL: ${OTP_CHANNEL:-sms}
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
       TELEGRAM_PROVIDER: ${TELEGRAM_PROVIDER:-stub}

@@ -4,7 +4,7 @@
 - Sign-in is by one-time code, sent by SMS or Telegram (`OTP_CHANNEL`). Each login creates a new session token in the `tms_session` cookie.
 - Cookies are marked secure in production. HttpOnly and SameSite: to verify.
 - State-changing handlers check `Origin`. A request without that header is allowed.
-- Middleware only checks that a cookie exists; API guards do the real check.
+- The proxy (`src/proxy.ts`) only checks that a cookie exists; API guards do the real check.
 
 ## Rate and size limits
 - Code requests are limited by phone and IP, code checks by IP, invites to 30 per hour per company.

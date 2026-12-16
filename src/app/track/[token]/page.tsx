@@ -21,11 +21,11 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
         <p data-testid="track-invalid">{m["track.invalid"]}</p>
       ) : (
         <>
-          <p className="text-xl">{m[`status.${view.status}`]}</p>
+          <p data-testid="track-status" className="text-xl">{m[`status.${view.status}`]}</p>
           {view.position === null ? (
-            <p>{m["track.noPosition"]}</p>
+            <p data-testid="track-no-position">{m["track.noPosition"]}</p>
           ) : (
-            <div className="rounded-md border border-line p-4">
+            <div data-testid="track-position" className="rounded-md border border-line p-4">
               <h2 className="font-semibold">{m["track.position"]}</h2>
               <p>
                 {view.position.lat.toFixed(4)}, {view.position.lng.toFixed(4)}

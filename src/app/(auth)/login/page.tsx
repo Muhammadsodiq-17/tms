@@ -21,6 +21,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
   const locale = resolveLocale(store.get(LOCALE_COOKIE)?.value);
   const t = createTranslator(locale);
   const messages = authMessages[locale];
+  const subtitleKey = process.env.OTP_CHANNEL === "telegram" ? "login.subtitle.telegram" : "login.subtitle";
 
   const nextPath = safeNextPath(firstValue(params.next));
   const rawInvite = firstValue(params.invite);
@@ -55,7 +56,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
         <div className="rounded-2xl border border-line bg-surface p-6 shadow-sm">
           <h1 className="text-2xl font-bold tracking-tight">{messages["login.title"]}</h1>
           <p className="mt-2 text-sm text-muted">
-            {inviteToken === null ? messages["login.subtitle"] : messages["login.invite"]}
+            {inviteToken === null ? messages[subtitleKey] : messages["login.invite"]}
           </p>
           <div className="road-line my-5" aria-hidden="true" />
           <LoginForm messages={messages} locale={locale} inviteToken={inviteToken} nextPath={nextPath} />

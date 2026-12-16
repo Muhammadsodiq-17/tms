@@ -5,6 +5,7 @@ import { fillTemplate, type AuthMessageKey } from "@/lib/i18n/auth-messages";
 import type { AppLocale } from "@/lib/i18n/locales";
 import { formatPhone, normalizePhone } from "@/lib/phone";
 import { useHydrated } from "@/lib/use-hydrated";
+import { codeStepKey, readBotUrl } from "./bot-url";
 
 type Step = "phone" | "code" | "signup";
 type Messages = Readonly<Record<AuthMessageKey, string>>;
@@ -67,6 +68,7 @@ export function LoginForm({ messages, locale, inviteToken, nextPath }: LoginForm
   const [phoneInput, setPhoneInput] = useState("");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
+  const [botUrl, setBotUrl] = useState<string | null>(null);
   const [companyName, setCompanyName] = useState("");
   const [fullName, setFullName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -100,6 +102,7 @@ export function LoginForm({ messages, locale, inviteToken, nextPath }: LoginForm
       return;
     }
     setPhone(normalized);
+    setBotUrl(readBotUrl(result.data));
     setCode("");
     setStep("code");
   }
@@ -184,8 +187,26 @@ export function LoginForm({ messages, locale, inviteToken, nextPath }: LoginForm
       {step === "code" ? (
         <form onSubmit={(event) => void submitCode(event)} noValidate className="space-y-4">
           <p data-testid="code-sent" className="text-sm text-muted">
-            {text("login.code.sent", { phone: formatPhone(phone) })}
+            {text(codeStepKey(botUrl), { phone: formatPhone(phone) })}
           </p>
+          {botUrl === null ? null : (
+            <div className="space-y-2 rounded-lg border border-line bg-bg px-3 py-3 text-sm">
+              <ol className="list-decimal space-y-1 pl-5 text-muted">
+                <li>{text("login.bot.step1")}</li>
+                <li>{text("login.bot.step2")}</li>
+                <li>{text("login.bot.step3")}</li>
+              </ol>
+              <a
+                data-testid="open-bot"
+                href={botUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block font-semibold text-ink underline underline-offset-2"
+              >
+                {text("login.bot.open")}
+              </a>
+            </div>
+          )}
           <div className="space-y-1">
             <label htmlFor="code" className="text-sm font-medium">
               {text("login.code.label")}

@@ -1,6 +1,7 @@
 import type { PermissionAction, PermissionArea, Role, UserStatus } from "@prisma/client";
 import type { AppLocale } from "@/lib/i18n/locales";
 import type { SessionStore } from "@/server/auth/session";
+import type { OtpSender } from "@/server/auth/otp-sender";
 import type { SmsProvider } from "@/server/auth/sms-provider";
 import type { EmailProvider } from "@/server/email/provider";
 import type { KeyValueStore } from "@/server/kv";
@@ -112,6 +113,8 @@ export interface AppDeps {
   readonly sessions: SessionStore;
   readonly engine: PermissionEngine;
   readonly sms: SmsProvider;
+  /** The sign-in code channel. When absent, codes go through `sms`. */
+  readonly otp?: OtpSender | undefined;
   readonly email: EmailProvider;
   readonly secret: string;
   readonly appUrl: string;

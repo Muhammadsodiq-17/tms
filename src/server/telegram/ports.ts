@@ -1,6 +1,9 @@
 import type { DriverTarget } from "@/lib/driver/sharing";
 import type { DriverActor, DriverDeps } from "@/server/driver/handlers";
 import type { RateLimiter } from "@/server/gps/rate-limit";
+import type { KeyValueStore } from "@/server/kv";
+import type { UserRepo } from "@/server/ports";
+import type { TelegramPhoneRepo } from "./phones";
 import type { WebhookLog } from "@/server/integrations/webhook-log";
 import type { TelegramProvider } from "./provider";
 
@@ -17,7 +20,16 @@ export interface TelegramRepo {
   linksByChat(chatId: string): Promise<Array<{ companyId: string; userId: string }>>;
 }
 
+export interface BotLoginDeps {
+  readonly phones: TelegramPhoneRepo;
+  readonly users: Pick<UserRepo, "findByPhone">;
+  readonly kv: KeyValueStore;
+  readonly secret: string;
+}
+
 export interface TelegramDeps extends DriverDeps {
+  /** Set only when OTP_CHANNEL=telegram. Without it the bot behaves as before. */
+  readonly login?: BotLoginDeps | undefined;
   readonly repo: TelegramRepo;
   readonly telegram: TelegramProvider;
   readonly limiter: RateLimiter;

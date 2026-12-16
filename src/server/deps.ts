@@ -1,7 +1,10 @@
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 import { getRedis } from "@/lib/redis";
+import { createOtpSender, createSmsOtpSender, createTelegramOtpSender, type OtpSender } from "@/server/auth/otp-sender";
 import { createSessionStore } from "@/server/auth/session";
+import { createPrismaTelegramPhoneRepo } from "@/server/telegram/phones";
+import { createTelegramProvider } from "@/server/telegram/provider";
 import type { SmsProvider } from "@/server/auth/sms-provider";
 import { createStubSmsProvider } from "@/server/auth/sms-stub";
 import { createStubEmailProvider } from "@/server/email/stub";
@@ -42,8 +45,32 @@ export function getDeps(): AppDeps {
     },
   };
 
+  // Chosen on first use, so building the deps still reads no environment.
+  let chosen: OtpSender | undefined;
+  const pick = (): OtpSender =>
+    (chosen ??= createOtpSender(getEnv().OTP_CHANNEL, {
+      sms: () => createSmsOtpSender(sms),
+      telegram: () =>
+        createTelegramOtpSender({
+          phones: createPrismaTelegramPhoneRepo(prisma),
+          users: repos.users,
+          telegram: createTelegramProvider(getEnv().TELEGRAM_PROVIDER),
+          botUsername: getEnv().TELEGRAM_BOT_USERNAME ?? "",
+        }),
+    }));
+  const otp: OtpSender = {
+    get name() {
+      return pick().name;
+    },
+    get botUrl() {
+      return pick().botUrl;
+    },
+    send: (phone, code) => pick().send(phone, code),
+  };
+
   cached = {
     kv,
+    otp,
     users: repos.users,
     companies: repos.companies,
     permissions: repos.permissions,

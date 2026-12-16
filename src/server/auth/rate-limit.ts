@@ -34,12 +34,17 @@ export async function consumeRateLimit(
   return { allowed: true, remaining: policy.limit - count, retryAfterSeconds: 0 };
 }
 
+/** The per-phone part, shared by the web request and the Telegram bot (which has no client IP). */
+export function checkOtpPhone(kv: KeyValueStore, phone: string): Promise<RateLimitResult> {
+  return consumeRateLimit(kv, `rl:otp-request:phone:${phone}`, OTP_REQUEST_PHONE_POLICY);
+}
+
 /** Per phone first, then per IP. Returns the first denial. */
 export async function checkOtpRequest(
   kv: KeyValueStore,
   input: { phone: string; ip: string },
 ): Promise<RateLimitResult> {
-  const byPhone = await consumeRateLimit(kv, `rl:otp-request:phone:${input.phone}`, OTP_REQUEST_PHONE_POLICY);
+  const byPhone = await checkOtpPhone(kv, input.phone);
   if (!byPhone.allowed) return byPhone;
   return consumeRateLimit(kv, `rl:otp-request:ip:${ipKey(input.ip)}`, OTP_REQUEST_IP_POLICY);
 }

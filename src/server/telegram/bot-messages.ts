@@ -13,6 +13,13 @@ const uz = {
   moved: "{number}: {status}",
   notNow: "Hozir bu amal mumkin emas. Holat: {status}",
   failed: "Amal bajarilmadi.",
+  loginPrompt: "Kirish kodini olish uchun pastdagi tugma orqali telefon raqamingizni yuboring.",
+  loginShare: "Raqamimni yuborish",
+  loginSaved: "Raqamingiz saqlandi.",
+  loginForeign: "Faqat oʻzingizning raqamingizni tugma orqali yuboring.",
+  loginBadPhone: "Faqat +998 raqamlari qabul qilinadi.",
+  loginThrottled: "Juda koʻp soʻrov. {seconds} soniyadan keyin qayta urinib koʻring.",
+  otp: "{code} — Yolnoma TMS kirish kodi. Hech kimga bermang.",
 };
 
 export type BotKey = keyof typeof uz;
@@ -31,6 +38,13 @@ const ru: BotMessages = {
   moved: "{number}: {status}",
   notNow: "Сейчас это действие недоступно. Статус: {status}",
   failed: "Действие не выполнено.",
+  loginPrompt: "Чтобы получить код входа, отправьте свой номер телефона кнопкой ниже.",
+  loginShare: "Отправить мой номер",
+  loginSaved: "Ваш номер сохранён.",
+  loginForeign: "Отправьте только свой номер с помощью кнопки.",
+  loginBadPhone: "Принимаются только номера +998.",
+  loginThrottled: "Слишком много запросов. Повторите через {seconds} сек.",
+  otp: "{code} — код входа в Yolnoma TMS. Никому его не сообщайте.",
 };
 
 const en: BotMessages = {
@@ -46,6 +60,13 @@ const en: BotMessages = {
   moved: "{number}: {status}",
   notNow: "That action is not available right now. Status: {status}",
   failed: "The action failed.",
+  loginPrompt: "To get a sign-in code, share your phone number with the button below.",
+  loginShare: "Share my number",
+  loginSaved: "Your number is saved.",
+  loginForeign: "Share only your own number, using the button.",
+  loginBadPhone: "Only +998 numbers are accepted.",
+  loginThrottled: "Too many requests. Try again in {seconds} seconds.",
+  otp: "{code} is your Yolnoma TMS sign-in code. Do not share it.",
 };
 
 const table: Readonly<Record<AppLocale, BotMessages>> = { uz, ru, en };

@@ -1,12 +1,16 @@
 import type { OrderStatus } from "@prisma/client";
 import { nextTarget, type DriverTarget } from "@/lib/driver/sharing";
 import { gpsMessages } from "@/lib/i18n/gps-messages";
+import type { AppLocale } from "@/lib/i18n/locales";
+import { normalizePhone } from "@/lib/phone";
+import { issueOtp } from "@/server/auth/otp";
+import { checkOtpPhone } from "@/server/auth/rate-limit";
 import { hashToken } from "@/server/auth/session";
 import { activeOrder, type DriverActor } from "@/server/driver/handlers";
 import { botText, type BotKey } from "./bot-messages";
 import { CODE_PATTERN } from "./code";
 import type { TelegramDeps } from "./ports";
-import type { IncomingMessage } from "./provider";
+import type { IncomingContact, IncomingMessage, SendOptions } from "./provider";
 
 const COMMAND_TARGET = new Map<string, DriverTarget>([
   ["loading", "LOADING"],
@@ -21,9 +25,9 @@ export function parseMessage(text: string): { command: string | null; arg: strin
   return { command: head.split("@")[0].toLowerCase(), arg: rest.join(" ").trim() };
 }
 
-async function reply(deps: TelegramDeps, chatId: string, text: string): Promise<void> {
+async function reply(deps: TelegramDeps, chatId: string, text: string, options?: SendOptions): Promise<void> {
   try {
-    await deps.telegram.send(chatId, text);
+    await deps.telegram.send(chatId, text, options);
   } catch {
     // A failed reply must not turn into a webhook error and a retry storm.
   }
@@ -38,12 +42,69 @@ async function linkChat(deps: TelegramDeps, chatId: string, code: string): Promi
 }
 
 /**
+ * Telegram sends numbers in international form, sometimes without "+". The "+" is added before
+ * normalizing, so a foreign 9-digit number is never read as a local Uzbek one.
+ */
+export function telegramPhone(input: string): string | null {
+  const text = input.trim();
+  const international = text.startsWith("+") ? text : `+${text}`;
+  const phone = normalizePhone(international);
+  return phone !== null && phone === `+${international.replace(/\D/g, "")}` ? phone : null;
+}
+
+/** Chosen by the chat's own link, never by a shared phone, so it reveals nothing about that phone. */
+async function chatLocale(deps: TelegramDeps, chatId: string): Promise<AppLocale> {
+  const links = await deps.repo.linksByChat(chatId);
+  if (links.length !== 1) return "uz";
+  return (await deps.users.findById(links[0].userId))?.locale ?? "uz";
+}
+
+async function promptContact(deps: TelegramDeps, chatId: string): Promise<void> {
+  const locale = await chatLocale(deps, chatId);
+  return reply(deps, chatId, botText(locale, "loginPrompt"), {
+    replyMarkup: {
+      keyboard: [[{ text: botText(locale, "loginShare"), request_contact: true }]],
+      one_time_keyboard: true,
+      resize_keyboard: true,
+    },
+  });
+}
+
+async function handleContact(deps: TelegramDeps, message: IncomingMessage, contact: IncomingContact): Promise<void> {
+  const login = deps.login;
+  if (login === undefined) return;
+  const { chatId, fromId } = message;
+  const locale = await chatLocale(deps, chatId);
+  // Only the sender's own contact, in their own private chat: a forwarded contact proves nothing.
+  if (fromId === undefined || contact.userId !== fromId || chatId !== fromId) {
+    return reply(deps, chatId, botText(locale, "loginForeign"));
+  }
+  const phone = telegramPhone(contact.phoneNumber);
+  if (phone === null) return reply(deps, chatId, botText(locale, "loginBadPhone"));
+
+  await login.phones.save(phone, chatId, deps.now());
+  await reply(deps, chatId, botText(locale, "loginSaved"), { replyMarkup: { remove_keyboard: true } });
+
+  const limit = await checkOtpPhone(login.kv, phone);
+  if (!limit.allowed) {
+    return reply(deps, chatId, botText(locale, "loginThrottled", { seconds: limit.retryAfterSeconds }));
+  }
+  const code = await issueOtp(login.kv, { phone, secret: login.secret });
+  const user = await login.users.findByPhone(phone);
+  return reply(deps, chatId, botText(user?.locale ?? "uz", "otp", { code }));
+}
+
+/**
  * Handles one text message. The user is found through the chat link, and everything after that is scoped
  * to the company of that link. Drivers can read their active order and move it one step; nothing else.
  */
 export async function handleBotMessage(deps: TelegramDeps, message: IncomingMessage): Promise<void> {
   const { chatId } = message;
+  if (message.contact !== undefined) return handleContact(deps, message, message.contact);
   const { command, arg } = parseMessage(message.text);
+  if (deps.login !== undefined && command === "start" && (arg === "" || arg.toLowerCase() === "login")) {
+    return promptContact(deps, chatId);
+  }
   if (command === null && arg === "") return;
 
   const code = arg.replace(/\s+/g, "").toUpperCase();

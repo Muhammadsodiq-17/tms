@@ -16,8 +16,10 @@ export interface TelegramLiveOptions {
 const replySchema = z.object({ ok: z.boolean(), result: z.unknown().optional() });
 const updateSchema = z.object({
   message: z.object({
-    text: z.string().max(MAX_TEXT),
+    text: z.string().max(MAX_TEXT).optional(),
     chat: z.object({ id: z.number().int(), type: z.literal("private") }),
+    from: z.object({ id: z.number().int() }).optional(),
+    contact: z.object({ phone_number: z.string().min(1).max(32), user_id: z.number().int().optional() }).optional(),
   }),
 });
 
@@ -47,8 +49,12 @@ const digest = (value: string): Buffer => createHash("sha256").update(value).dig
 export function createLiveTelegramProvider(options: TelegramLiveOptions): TelegramProvider {
   return {
     name: "live",
-    async send(chatId, text) {
-      const reply = await callTelegram(options, "sendMessage", { chat_id: chatId, text: text.slice(0, MAX_TEXT) });
+    async send(chatId, text, sendOptions) {
+      const reply = await callTelegram(options, "sendMessage", {
+        chat_id: chatId,
+        text: text.slice(0, MAX_TEXT),
+        ...(sendOptions?.replyMarkup === undefined ? {} : { reply_markup: sendOptions.replyMarkup }),
+      });
       if (!reply.ok) throw new Error("TELEGRAM_SEND_FAILED");
     },
     verifyWebhook(request) {
@@ -59,8 +65,16 @@ export function createLiveTelegramProvider(options: TelegramLiveOptions): Telegr
     parseUpdate(body): IncomingMessage | null {
       const parsed = updateSchema.safeParse(body);
       if (!parsed.success) return null;
-      const { chat, text } = parsed.data.message;
-      return { chatId: String(chat.id), text };
+      const { chat, text, from, contact } = parsed.data.message;
+      const chatId = String(chat.id);
+      if (contact === undefined) return text === undefined ? null : { chatId, text };
+      const userId = contact.user_id === undefined ? null : String(contact.user_id);
+      return {
+        chatId,
+        text: text ?? "",
+        contact: { phoneNumber: contact.phone_number, userId },
+        ...(from === undefined ? {} : { fromId: String(from.id) }),
+      };
     },
   };
 }

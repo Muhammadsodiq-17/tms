@@ -13,6 +13,11 @@ const envSchema = z
     SOCKET_PORT: z.coerce.number().int().min(1).max(65535).default(4001),
     SOCKET_CORS_ORIGIN: z.string().min(1).default("http://localhost:3000"),
     SMS_PROVIDER: providerMode.default("stub"),
+    OTP_CHANNEL: z.enum(["sms", "telegram"]).default("sms"),
+    TELEGRAM_BOT_USERNAME: z
+      .string()
+      .regex(/^[A-Za-z0-9_]{5,32}$/, "must be 5-32 characters: A-Z a-z 0-9 _")
+      .optional(),
     EMAIL_PROVIDER: providerMode.default("stub"),
     TELEGRAM_PROVIDER: providerMode.default("stub"),
     PUSH_PROVIDER: providerMode.default("stub"),
@@ -30,6 +35,14 @@ const envSchema = z
   .superRefine((value, ctx) => {
     for (const { name, modeVar } of missingSecrets(value, value.NODE_ENV === "production")) {
       ctx.addIssue({ code: "custom", path: [name], message: `is required when ${modeVar}=live` });
+    }
+    if (value.OTP_CHANNEL === "telegram") {
+      if (value.TELEGRAM_BOT_USERNAME === undefined) {
+        ctx.addIssue({ code: "custom", path: ["TELEGRAM_BOT_USERNAME"], message: "is required when OTP_CHANNEL=telegram" });
+      }
+      if (value.NODE_ENV === "production" && value.TELEGRAM_PROVIDER !== "live") {
+        ctx.addIssue({ code: "custom", path: ["TELEGRAM_PROVIDER"], message: "must be live when OTP_CHANNEL=telegram" });
+      }
     }
   });
 

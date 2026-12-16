@@ -1307,3 +1307,13 @@ model AddOnLead {
 
   @@index([companyId, status])
 }
+
+/// A phone proven by a Telegram contact share. Not tied to User: sign-up verifies a phone first.
+model TelegramPhone {
+  id         String   @id @default(cuid())
+  phone      String   @unique
+  chatId     String   @unique
+  verifiedAt DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}

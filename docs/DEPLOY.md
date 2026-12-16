@@ -223,3 +223,8 @@ Do not run this app on Vercel, Netlify, AWS Lambda, Cloud Functions or similar:
 - Data location and backup control are harder to guarantee (see the personal-data review in the release checklist).
 
 Use a VM or bare-metal host you control.
+
+## Sign-in codes over Telegram
+- Set `OTP_CHANNEL=telegram` and `TELEGRAM_BOT_USERNAME`. In production also set `TELEGRAM_PROVIDER=live` with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`.
+- Register the webhook: `npx tsx scripts/telegram-webhook.ts set https://host`.
+- Check: open the bot, send `/start login`, share your contact, and sign in with the code.

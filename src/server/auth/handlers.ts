@@ -5,6 +5,7 @@ import { ApiError, assertSameOrigin, getClientIp, handle, jsonResponse, phoneFie
 import type { AppDeps, UserRecord } from "@/server/ports";
 import { requireUser } from "./guards";
 import { OTP_TTL_SECONDS, issueOtp, verifyOtp } from "./otp";
+import { createSmsOtpSender } from "./otp-sender";
 import { checkOtpRequest, checkOtpVerify, type RateLimitResult } from "./rate-limit";
 import {
   SESSION_COOKIE,
@@ -60,10 +61,13 @@ export function handleRequestOtp(request: Request, deps: AppDeps): Promise<Respo
     if (!limit.allowed) throw rateLimited(limit);
 
     const code = await issueOtp(deps.kv, { phone, secret: deps.secret });
-    const sent = await deps.sms.sendOtp(phone, code);
-    if (!sent.ok) throw new ApiError(503, "SMS_UNAVAILABLE");
+    const sender = deps.otp ?? createSmsOtpSender(deps.sms);
+    const sent = await sender.send(phone, code);
+    // The telegram channel never fails here: a 503 would show whether a chat exists.
+    if (!sent.ok && sender.name === "sms") throw new ApiError(503, "SMS_UNAVAILABLE");
     // Same answer whether or not an account exists for this phone.
-    return jsonResponse({ ok: true, expiresInSeconds: OTP_TTL_SECONDS });
+    const answer = { ok: true, expiresInSeconds: OTP_TTL_SECONDS };
+    return jsonResponse(sender.botUrl === null ? answer : { ...answer, botUrl: sender.botUrl });
   });
 }
 

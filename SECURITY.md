@@ -1,7 +1,7 @@
 # Security notes: Yo'lnoma TMS
 
 ## Sessions and cookies
-- Sign-in is by SMS one-time code. Each login creates a new session token in the `tms_session` cookie.
+- Sign-in is by one-time code, sent by SMS or Telegram (`OTP_CHANNEL`). Each login creates a new session token in the `tms_session` cookie.
 - Cookies are marked secure in production. HttpOnly and SameSite: to verify.
 - State-changing handlers check `Origin`. A request without that header is allowed.
 - Middleware only checks that a cookie exists; API guards do the real check.
@@ -10,6 +10,7 @@
 - Code requests are limited by phone and IP, code checks by IP, invites to 30 per hour per company.
 - IP comes from the first `X-Forwarded-For` hop, so the proxy must overwrite that header.
 - JSON bodies are limited to 65,536 characters.
+- On the Telegram channel the response is the same whether or not a chat is found. A small timing difference remains, because only a found chat triggers a call to Telegram.
 - Document and import upload limits: to verify.
 
 ## Tenant scoping and roles
@@ -63,6 +64,7 @@
 
 ## Personal data
 - Stored: names, phones, emails, lead contacts, GPS locations, IP addresses and user agents.
+- Telegram sign-in stores a phone-to-chat mapping (`TelegramPhone`), only from a contact the sender shared as their own.
 - Retention, deletion requests and legal basis: to verify.
 
 ## Backups

@@ -25,6 +25,14 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3000"
+      environment:
+      NODE_ENV: production
+      PORT: "3000"
+      OTP_CHANNEL: ${OTP_CHANNEL:-sms}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_PROVIDER: ${TELEGRAM_PROVIDER:-stub}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
     ports:
       # Loopback only: a reverse proxy on the host terminates HTTPS and forwards here.
       - "127.0.0.1:${APP_PORT:-3000}:3000"

@@ -11,10 +11,16 @@ function keyPair() {
   return ecdh;
 }
 
+// getPrivateKey() drops leading zero bytes (about 1 in 256 keys); pad back to 32.
+function privateKeyOf(ecdh: ReturnType<typeof createECDH>): string {
+  const raw = ecdh.getPrivateKey();
+  return Buffer.concat([Buffer.alloc(32 - raw.length), raw]).toString("base64url");
+}
+
 const server = keyPair();
 const config = {
   publicKey: server.getPublicKey("base64url"),
-  privateKey: server.getPrivateKey().toString("base64url"),
+  privateKey: privateKeyOf(server),
   subject: "mailto:test@example.test",
 };
 const browser = keyPair();
@@ -81,6 +87,21 @@ describe("live web push", () => {
     expect(await createLivePushProvider(config, fetchImpl).send(internal, message)).toBe("FAILED");
     expect(await createLivePushProvider({}, fetchImpl).send(target, message)).toBe("FAILED");
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("accepts keys whose private part starts with zero bytes", () => {
+    for (let index = 0; index < 300; index += 1) {
+      const random = keyPair();
+      const cfg = { publicKey: random.getPublicKey("base64url"), privateKey: privateKeyOf(random), subject: "mailto:test@example.test" };
+      expect(checkVapid(cfg)).toBeNull();
+    }
+    for (const zeros of [1, 2]) {
+      const forced = createECDH("prime256v1");
+      forced.setPrivateKey(Buffer.concat([Buffer.alloc(zeros), Buffer.from([1]), randomBytes(31 - zeros)]));
+      const cfg = { publicKey: forced.getPublicKey("base64url"), privateKey: privateKeyOf(forced), subject: "mailto:test@example.test" };
+      expect(Buffer.from(cfg.privateKey, "base64url")).toHaveLength(32);
+      expect(checkVapid(cfg)).toBeNull();
+    }
   });
 
   it("checks the keys and stops startup when they are missing", () => {

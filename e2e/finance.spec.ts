@@ -9,6 +9,8 @@ import { SESSION_COOKIE } from "../src/lib/auth-paths";
  * Part 2 needs a running Postgres and Redis and a real session. It skips itself unless both servers answer
  * on TCP and E2E_SESSION_TOKEN holds the tms_session cookie value of a company OWNER from the dev database
  * (log in once in the browser and copy the cookie). Nothing is created or changed by part 2.
+ * In CI the token comes from scripts/e2e-session.ts (see ci.yml). When CI is set, a missing prerequisite FAILS
+ * part 2 instead of skipping it, so the block cannot silently stop running.
  */
 
 const ROUTES_GET = [
@@ -90,6 +92,10 @@ test.describe("signed-in company owner", () => {
 
   test.beforeAll(async () => {
     skipReason = await missingForSignedIn();
+    // Locally a missing server or token skips part 2. In CI that would hide the whole block, so it fails loudly.
+    if (skipReason !== null && (process.env.CI ?? "") !== "") {
+      throw new Error(`Signed-in finance specs cannot run in CI: ${skipReason}`);
+    }
   });
 
   test.beforeEach(async ({ context, baseURL }) => {

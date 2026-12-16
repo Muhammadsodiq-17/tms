@@ -103,6 +103,14 @@ jobs:
       - name: Apply schema (prisma db push)
         run: npx prisma db push --skip-generate
 
+      - name: Seed demo company and owner session
+        run: |
+          npx prisma db seed
+          TOKEN="$(npx tsx scripts/e2e-session.ts)"
+          test -n "$TOKEN"
+          echo "::add-mask::$TOKEN"
+          echo "E2E_SESSION_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+
       - name: Check that the specs' service guard will pass
         run: |
           test -n "$DATABASE_URL" && test -n "$REDIS_URL"

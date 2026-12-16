@@ -1,6 +1,24 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { GpsRepo } from "./ports";
 
+const MAX_ATTEMPTS = 5;
+
+/**
+ * Postgres may abort a Serializable transaction even without a real conflict (P2034).
+ * The documented remedy is to run it again, so retry a few times with a short random pause.
+ */
+export async function retryConflicts<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      const conflict = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034";
+      if (!conflict || attempt >= MAX_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 20 + Math.random() * 60 * attempt));
+    }
+  }
+}
+
 const keySelect = { id: true, name: true, apiKeyPrefix: true, createdAt: true, lastUsedAt: true } as const;
 
 export function createPrismaGpsRepo(db: PrismaClient): GpsRepo {
@@ -18,17 +36,17 @@ export function createPrismaGpsRepo(db: PrismaClient): GpsRepo {
       return db.gpsIntegration.findFirst({ where: { companyId, isActive: true }, select: keySelect });
     },
     createKey(companyId, key) {
-      return db.$transaction(
+      return retryConflicts(() => db.$transaction(
         async (tx) => {
           const existing = await tx.gpsIntegration.count({ where: { companyId, isActive: true } });
           if (existing > 0) return null;
           return tx.gpsIntegration.create({ data: { ...key, companyId }, select: keySelect });
         },
         { isolationLevel: "Serializable" },
-      );
+      ));
     },
     rotateKey(companyId, key, now) {
-      return db.$transaction(
+      return retryConflicts(() => db.$transaction(
         async (tx) => {
           const revoked = await tx.gpsIntegration.updateMany({
             where: { companyId, isActive: true },
@@ -38,7 +56,7 @@ export function createPrismaGpsRepo(db: PrismaClient): GpsRepo {
           return tx.gpsIntegration.create({ data: { ...key, companyId }, select: keySelect });
         },
         { isolationLevel: "Serializable" },
-      );
+      ));
     },
     async revokeKeys(companyId, now) {
       const result = await db.gpsIntegration.updateMany({

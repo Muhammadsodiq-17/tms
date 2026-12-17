@@ -9,9 +9,9 @@ export type ErrorMessages = Readonly<Record<string, string>>;
 export type Tone = "danger" | "warning" | "ok" | "muted";
 
 const TONE_CLASSES: Readonly<Record<Tone, string>> = {
-  danger: "border-red-600/40 bg-red-600/10 text-red-700 dark:text-red-300",
-  warning: "border-amber-600/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-  ok: "border-emerald-600/40 bg-emerald-600/10 text-emerald-800 dark:text-emerald-300",
+  danger: "border-danger-line bg-danger-bg text-danger-fg",
+  warning: "border-warning-line bg-warning-bg text-warning-fg",
+  ok: "border-success-line bg-success-bg text-success-fg",
   muted: "border-line bg-bg text-muted",
 };
 

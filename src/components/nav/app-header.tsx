@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { LogoutButton } from "@/components/app/logout-button";
-import { NavLinks } from "@/components/app/nav-links";
 import { CurrencySwitcher } from "@/components/nav/currency-switcher";
 import { HelpSheet } from "@/components/ui/help-sheet";
 import { LocaleSwitcher } from "@/components/locale-switcher";
@@ -31,14 +30,23 @@ export function AppHeader({ locale, shell }: { locale: AppLocale; shell: ShellDa
             : shell.banner,
           locale,
         );
-  const links = (shell?.groups ?? [])
-    .flatMap((group) => group.items)
-    .filter((item) => !item.locked)
-    .map((item) => ({ href: item.href, label: m[`nav.${item.id}`] }));
+  const preferences = (
+    <>
+      <LocaleSwitcher
+        current={locale}
+        groupLabel={t("locale.group")}
+        names={{ uz: t("locale.uz"), ru: t("locale.ru"), en: t("locale.en") }}
+      />
+      <ThemeToggle
+        groupLabel={t("theme.group")}
+        labels={{ light: t("theme.light"), dark: t("theme.dark"), system: t("theme.system") }}
+      />
+    </>
+  );
 
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-bg/90 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-4 py-3">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-end gap-2 px-4 py-3 md:flex-nowrap">
         {shell === null ? null : (
           // "more-sheet" is MORE_SHEET_ID; a server component cannot import it from a client file.
           <button type="button" popoverTarget="more-sheet" aria-label={m["shell.menu"]} data-testid="menu-button" className={PILL}>
@@ -49,13 +57,19 @@ export function AppHeader({ locale, shell }: { locale: AppLocale; shell: ShellDa
           <span aria-hidden="true" className="grid h-8 w-8 place-items-center rounded-md bg-road text-sm font-bold text-road-dash">
             {t("app.name").charAt(0)}
           </span>
-          <span>{t("app.name")}</span>
+          <span className="sr-only whitespace-nowrap sm:not-sr-only">{t("app.name")}</span>
         </a>
 
         {shell === null ? (
-          <LogoutButton label={m["shell.logout"]} />
+          <>
+            {preferences}
+            <LogoutButton label={m["shell.logout"]} />
+          </>
         ) : (
           <>
+            {shell.currency ? (
+              <CurrencySwitcher current={shell.currency} label={m["shell.currency"]} errorText={m["shell.currencyError"]} />
+            ) : null}
             {shell.usage === null ? null : (
               <Link
                 href="/settings/billing"
@@ -106,29 +120,10 @@ export function AppHeader({ locale, shell }: { locale: AppLocale; shell: ShellDa
             <div id="user-panel" popover="auto" className={PANEL}>
               <p className="font-semibold">{shell.userName}</p>
               <p className="mb-3 text-sm text-muted">{m[`shell.role.${shell.role}`]}</p>
+              <div className="mb-3 flex flex-wrap items-center gap-2">{preferences}</div>
               <LogoutButton label={m["shell.logout"]} />
             </div>
           </>
-        )}
-
-        <div className="flex w-full flex-wrap items-center justify-end gap-2">
-          {shell?.currency ? (
-            <CurrencySwitcher current={shell.currency} label={m["shell.currency"]} errorText={m["shell.currencyError"]} />
-          ) : null}
-          <LocaleSwitcher
-            current={locale}
-            groupLabel={t("locale.group")}
-            names={{ uz: t("locale.uz"), ru: t("locale.ru"), en: t("locale.en") }}
-          />
-          <ThemeToggle
-            groupLabel={t("theme.group")}
-            labels={{ light: t("theme.light"), dark: t("theme.dark"), system: t("theme.system") }}
-          />
-        </div>
-        {links.length === 0 ? null : (
-          <div className="hidden w-full md:block">
-            <NavLinks label={m["shell.nav"]} items={links} />
-          </div>
         )}
       </div>
       {banner === null ? null : (

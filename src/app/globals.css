@@ -15,3 +15,49 @@ html {
     scroll-behavior: auto;
   }
 }
+
+/* Semantic status colours. Text on its own background meets WCAG AA in both themes. */
+:root {
+  --success-bg: #e6f4ea;
+  --success-fg: #14532d;
+  --success-line: #3f8f5f;
+  --warning-bg: #fdf1d8;
+  --warning-fg: #713f12;
+  --warning-line: #a86a12;
+  --danger-bg: #fdeaea;
+  --danger-fg: #8f1d1d;
+  --danger-line: #c2524f;
+  --info-bg: #e6eefb;
+  --info-fg: #1e3a70;
+  --info-line: #4a72b8;
+}
+
+.dark {
+  --success-bg: #12291c;
+  --success-fg: #a7e3bd;
+  --success-line: #3f8f5f;
+  --warning-bg: #2e230f;
+  --warning-fg: #f5d491;
+  --warning-line: #a07a2c;
+  --danger-bg: #331718;
+  --danger-fg: #f7b4b4;
+  --danger-line: #b0575a;
+  --info-bg: #152238;
+  --info-fg: #b3ccf5;
+  --info-line: #4f74b3;
+}
+
+@theme inline {
+  --color-success-bg: var(--success-bg);
+  --color-success-fg: var(--success-fg);
+  --color-success-line: var(--success-line);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-fg: var(--warning-fg);
+  --color-warning-line: var(--warning-line);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-fg: var(--danger-fg);
+  --color-danger-line: var(--danger-line);
+  --color-info-bg: var(--info-bg);
+  --color-info-fg: var(--info-fg);
+  --color-info-line: var(--info-line);
+}

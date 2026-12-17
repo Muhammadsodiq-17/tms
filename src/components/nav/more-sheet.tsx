@@ -34,7 +34,7 @@ export function MoreSheet({
       role="dialog"
       aria-label={title}
       data-testid="more-sheet"
-      className="fixed inset-x-0 bottom-0 top-auto m-0 mx-auto max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-line bg-surface px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink backdrop:bg-black/50"
+      className="fixed inset-x-0 bottom-0 top-auto m-0 mx-auto max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-line bg-surface px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink backdrop:bg-black/50 md:right-auto md:top-0 md:mx-0 md:h-dvh md:max-h-none md:w-80 md:rounded-none"
     >
       <div className="sticky top-0 flex items-center justify-between bg-surface py-3">
         <h2 className="text-lg font-bold">{title}</h2>

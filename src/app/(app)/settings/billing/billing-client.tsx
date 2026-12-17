@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { CARD_CLASS, SELECT_CLASS as FIELD_CLASS } from "@/components/app/ui";
+import { StatusPill } from "@/components/ui/status-pill";
 import {
   addOnActions,
   addOnStateLabel,
@@ -31,8 +32,8 @@ const PRIMARY_BUTTON =
 
 const BANNER_CLASS: Record<BannerTone, string> = {
   info: "border-line bg-surface",
-  warning: "border-amber-500/50 bg-amber-500/10",
-  danger: "border-red-600/50 bg-red-600/10",
+  warning: "border-warning-line bg-warning-bg text-warning-fg",
+  danger: "border-danger-line bg-danger-bg text-danger-fg",
 };
 
 async function readJson(response: Response): Promise<unknown> {
@@ -202,9 +203,13 @@ export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLo
         ) : (
           <>
             <p className="text-sm">
-              <span data-testid="billing-status" className="mr-2 rounded-full border border-line px-2.5 py-1 text-xs font-medium">
+              <StatusPill
+                data-testid="billing-status"
+                className="mr-2"
+                tone={subscription.status === "ACTIVE" ? "success" : subscription.status === "EXPIRED" ? "danger" : "info"}
+              >
                 {m[`status.${subscription.status}`]}
-              </span>
+              </StatusPill>
               {fillTemplate(m["current.plan"], { plan: currentPlan?.name ?? subscription.planCode })}
             </p>
             {periodEnd !== null && (

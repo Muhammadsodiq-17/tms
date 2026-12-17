@@ -208,7 +208,7 @@ export function InvoiceForm({ messages: f, locale, clients, orders, today }: Pro
       <section data-testid="inv-preview" className="rounded-xl border border-line p-4 text-sm">
         <h2 className="mb-2 font-semibold">{f["invoices.new.preview"]}</h2>
         {preview === null ? (
-          <p className="text-red-700">{f["finance.form.error.TAX_INVALID"]}</p>
+          <p className="text-danger-fg">{f["finance.form.error.TAX_INVALID"]}</p>
         ) : (
           <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
             <dt className="text-muted">{f["invoices.detail.subtotal"]}</dt>
@@ -221,11 +221,11 @@ export function InvoiceForm({ messages: f, locale, clients, orders, today }: Pro
             </dd>
           </dl>
         )}
-        {preview !== null && preview.invalidLines > 0 ? <p className="mt-2 text-red-700">{f["finance.form.error.LINE_INVALID"]}</p> : null}
+        {preview !== null && preview.invalidLines > 0 ? <p className="mt-2 text-danger-fg">{f["finance.form.error.LINE_INVALID"]}</p> : null}
       </section>
 
       {error === null ? null : (
-        <p role="alert" data-testid="inv-error" className="text-sm font-medium text-red-700">
+        <p role="alert" data-testid="inv-error" className="text-sm font-medium text-danger-fg">
           {error}
         </p>
       )}

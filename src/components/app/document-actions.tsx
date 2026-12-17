@@ -133,7 +133,7 @@ export function DocumentUpload({ messages: m, types, orders, vehicles, drivers, 
         {m["documents.field.required"]}
       </label>
       {error === null ? null : (
-        <p role="alert" data-testid="doc-error" className="text-sm font-medium text-red-700">
+        <p role="alert" data-testid="doc-error" className="text-sm font-medium text-danger-fg">
           {error}
         </p>
       )}

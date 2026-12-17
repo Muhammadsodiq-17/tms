@@ -61,3 +61,18 @@ html {
   --color-info-fg: var(--info-fg);
   --color-info-line: var(--info-line);
 }
+
+/* One soft shadow for surface cards. Shadow utilities such as shadow-xl still override it. */
+:root {
+  --card-shadow: 0 1px 2px rgb(16 24 40 / 0.06), 0 1px 3px rgb(16 24 40 / 0.08);
+}
+
+.dark {
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
+}
+
+@layer components {
+  .rounded-2xl.border.border-line.bg-surface {
+    box-shadow: var(--card-shadow);
+  }
+}

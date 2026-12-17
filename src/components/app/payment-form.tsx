@@ -109,7 +109,7 @@ export function RecordPaymentForm({ invoiceId, currency, remaining, messages: f 
         <input value={notes} maxLength={500} onChange={(event) => setNotes(event.target.value)} data-testid="pay-notes" className={FIELD} />
       </label>
       {error === null ? null : (
-        <p role="alert" data-testid="pay-error" className="text-sm font-medium text-red-700">
+        <p role="alert" data-testid="pay-error" className="text-sm font-medium text-danger-fg">
           {error}
         </p>
       )}

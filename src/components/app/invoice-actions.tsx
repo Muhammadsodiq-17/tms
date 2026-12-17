@@ -45,7 +45,7 @@ export function SendInvoiceButton({ invoiceId, messages: f }: { invoiceId: strin
         {busy ? f["invoices.detail.sending"] : f["invoices.detail.send"]}
       </button>
       {error === null ? null : (
-        <p role="alert" data-testid="inv-action-error" className="text-sm font-medium text-red-700">
+        <p role="alert" data-testid="inv-action-error" className="text-sm font-medium text-danger-fg">
           {error}
         </p>
       )}
@@ -111,12 +111,12 @@ function ReasonAction({ url, openLabel, reasonLabel, confirmLabel, messages: f, 
         <input value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} data-testid={`${testId}-reason`} className={FIELD} />
       </label>
       {error === null ? null : (
-        <p role="alert" data-testid={`${testId}-error`} className="text-sm font-medium text-red-700">
+        <p role="alert" data-testid={`${testId}-error`} className="text-sm font-medium text-danger-fg">
           {error}
         </p>
       )}
       <div className="flex items-center gap-3">
-        <button type="submit" disabled={busy} data-testid={`${testId}-confirm`} className="h-10 rounded-lg bg-red-700 px-4 text-sm font-semibold text-white disabled:opacity-60">
+        <button type="submit" disabled={busy} data-testid={`${testId}-confirm`} className="h-10 rounded-lg bg-danger-fg px-4 text-sm font-semibold text-danger-bg disabled:opacity-60">
           {busy ? f["invoices.detail.voiding"] : confirmLabel}
         </button>
         <button type="button" onClick={() => setOpen(false)} className="text-sm text-muted underline underline-offset-2">

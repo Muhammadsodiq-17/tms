@@ -287,7 +287,7 @@ export function DeleteExpenseButton({ endpoint, errors, labels, testId }: Delete
             data-testid={`${testId}-confirm`}
             disabled={pending}
             onClick={() => void remove()}
-            className="font-semibold text-red-700 underline underline-offset-2 disabled:opacity-60 dark:text-red-300"
+            className="font-semibold text-danger-fg underline underline-offset-2 disabled:opacity-60"
           >
             {labels.delete}
           </button>

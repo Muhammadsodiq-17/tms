@@ -256,7 +256,7 @@ export function DeleteExpenseButton({
         data-testid={testId}
         disabled={pending}
         onClick={() => void remove()}
-        className="text-sm font-medium text-red-700 underline underline-offset-2 hover:brightness-90 disabled:opacity-60 dark:text-red-300"
+        className="text-sm font-medium text-danger-fg underline underline-offset-2 hover:brightness-90 disabled:opacity-60"
       >
         {label}
       </button>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { toneClass, usagePercent, type Messages, type Tone } from "@/lib/app-ui";
+import { StatusPill, pillTone } from "@/components/ui/status-pill";
+import { usagePercent, type Messages, type Tone } from "@/lib/app-ui";
 import { fillTemplate } from "@/lib/i18n/auth-messages";
 
 const FIELD_CLASS =
@@ -8,12 +9,9 @@ const FIELD_CLASS =
 
 export function Badge({ tone, children, testId }: { tone: Tone; children: ReactNode; testId?: string }) {
   return (
-    <span
-      data-testid={testId}
-      className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium ${toneClass(tone)}`}
-    >
+    <StatusPill tone={pillTone(tone)} data-testid={testId}>
       {children}
-    </span>
+    </StatusPill>
   );
 }
 
@@ -45,10 +43,9 @@ export function EmptyState({ title, text, children }: { title: string; text: str
   return (
     <section
       data-testid="empty-state"
-      className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-line bg-surface px-6 py-14 text-center"
+      className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-surface px-6 py-12 text-center"
     >
-      <div aria-hidden="true" className="road-line w-24" />
-      <h2 className="text-xl font-semibold">{title}</h2>
+      <h2 className="text-lg font-semibold">{title}</h2>
       <p className="max-w-md text-sm text-muted">{text}</p>
       {children}
     </section>
@@ -156,7 +153,7 @@ export function PlanUsageBar({
         aria-valuenow={Math.min(used, max)}
         className="mt-3 h-2.5 overflow-hidden rounded-full bg-line"
       >
-        <div className={`h-full rounded-full ${blocked ? "bg-red-600" : "bg-accent"}`} style={{ width: `${usagePercent(used, max)}%` }} />
+        <div className={`h-full rounded-full ${blocked ? "bg-danger-line" : "bg-accent"}`} style={{ width: `${usagePercent(used, max)}%` }} />
       </div>
       {blocked ? (
         <p role="status" data-testid="plan-limit-notice" className="mt-3 text-sm">

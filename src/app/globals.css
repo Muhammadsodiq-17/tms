@@ -76,3 +76,60 @@ html {
     box-shadow: var(--card-shadow);
   }
 }
+
+/* Base colours. Text pairs meet WCAG AA and borders reach 3:1 in both themes. */
+:root {
+  --bg: #f6f3ec;
+  --surface: #ffffff;
+  --ink: #1a1d21;
+  --muted: #585e66;
+  --line: #89857b;
+  --accent: #1f5f86;
+  --accent-ink: #ffffff;
+  --road: #2b3038;
+  --road-dash: #f4f1e8;
+  --progress-track: #dcdad7;
+}
+
+.dark {
+  --bg: #14171b;
+  --surface: #1d2127;
+  --ink: #eceae4;
+  --muted: #a5acb6;
+  --line: #6b7480;
+  --accent: #7ab8dc;
+  --accent-ink: #0d1b26;
+  --road: #363d47;
+  --road-dash: #f4f1e8;
+  --progress-track: #24282f;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-road: var(--road);
+  --color-road-dash: var(--road-dash);
+}
+
+@layer components {
+  /* The road divider: a dark strip with a dashed centre line. */
+  .road-line {
+    height: 8px;
+    border-radius: 9999px;
+    background-color: var(--road);
+    background-image: repeating-linear-gradient(90deg, var(--road-dash) 0 12px, transparent 12px 22px);
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 100% 2px;
+  }
+}
+
+/* The border colour is too strong for a progress track; unlayered so it wins over bg-line. */
+[role="progressbar"].bg-line {
+  background-color: var(--progress-track);
+}

@@ -13,6 +13,8 @@ export interface RateLimitResult {
 }
 
 export const OTP_REQUEST_PHONE_POLICY: RateLimitPolicy = { limit: 3, windowSeconds: 600 };
+/** Own counter for the Telegram bot. Only the owner of the phone can get here: the bot accepts nothing but the sender's own contact. */
+export const OTP_BOT_PHONE_POLICY: RateLimitPolicy = { limit: 10, windowSeconds: 600 };
 export const OTP_REQUEST_IP_POLICY: RateLimitPolicy = { limit: 10, windowSeconds: 600 };
 export const OTP_VERIFY_IP_POLICY: RateLimitPolicy = { limit: 30, windowSeconds: 600 };
 
@@ -34,9 +36,14 @@ export async function consumeRateLimit(
   return { allowed: true, remaining: policy.limit - count, retryAfterSeconds: 0 };
 }
 
-/** The per-phone part, shared by the web request and the Telegram bot (which has no client IP). */
+/** The per-phone part of a web code request. */
 export function checkOtpPhone(kv: KeyValueStore, phone: string): Promise<RateLimitResult> {
   return consumeRateLimit(kv, `rl:otp-request:phone:${phone}`, OTP_REQUEST_PHONE_POLICY);
+}
+
+/** The Telegram bot has no client IP, so it is limited per phone only, on its own counter: it never uses up the web quota. */
+export function checkBotOtpPhone(kv: KeyValueStore, phone: string): Promise<RateLimitResult> {
+  return consumeRateLimit(kv, `rl:otp-request:bot:${phone}`, OTP_BOT_PHONE_POLICY);
 }
 
 /** Per phone first, then per IP. Returns the first denial. */

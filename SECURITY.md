@@ -2,7 +2,8 @@
 
 ## Sessions and cookies
 - Sign-in is by one-time code, sent by SMS or Telegram (`OTP_CHANNEL`). Each login creates a new session token in the `tms_session` cookie.
-- Cookies are marked secure in production. HttpOnly and SameSite: to verify.
+- The `tms_session` cookie is `HttpOnly`, `SameSite=Lax` and `Path=/`, and carries `Secure` in production (`buildCookie` in `src/server/auth/session.ts`, called with `secure: deps.isProduction`).
+- The language cookie `tms_locale` is the one cookie scripts can read: it is not `HttpOnly`. It is set with `SameSite=Lax`.
 - State-changing handlers check `Origin`. A request without that header is allowed.
 - The proxy (`src/proxy.ts`) only checks that a cookie exists; API guards do the real check.
 
@@ -11,7 +12,11 @@
 - IP comes from the first `X-Forwarded-For` hop, so the proxy must overwrite that header.
 - JSON bodies are limited to 65,536 characters.
 - On the Telegram channel the response is the same whether or not a chat is found. A small timing difference remains, because only a found chat triggers a call to Telegram.
-- Document and import upload limits: to verify.
+- Document uploads are limited to 10 MiB (`MAX_UPLOAD_BYTES`). A declared `Content-Length` above the limit plus a small envelope, or a parsed file above the limit, is refused with 413 `FILE_TOO_LARGE`.
+- Driver proof-of-delivery uploads are limited to 8 MiB (`MAX_POD_BYTES`), with the same 413 refusal.
+- Order imports are limited to 2 MiB (`MAX_IMPORT_BYTES`). A larger declared length or file is refused with 413 `IMPORT_TOO_LARGE`.
+- GPS ingest bodies are limited to 256 KiB and Telegram webhook bodies to 64 KiB (413 `BODY_TOO_LARGE`).
+- A document or import upload that arrives without a `Content-Length` header skips the early check and is limited only after the body has been read, so the reverse proxy should cap request body size as well.
 
 ## Tenant scoping and roles
 - `companyId` comes from the signed-in user's row, never from the request.
@@ -43,7 +48,7 @@
 ### OPEN_METHODS
 | Method and route | Reason |
 |---|---|
-| GET onboarding/demo | Deliberately excluded; reason and what it returns: to verify |
+| GET onboarding/demo | Read-only. Any signed-in user of the company may read the onboarding status of their own company (`companyId` comes from the session). POST and DELETE on the same route need SETTINGS EDIT, a same-origin request and a writable subscription |
 
 ## Blocked companies
 - Users of an inactive company load as blocked, which refuses sign-in and session requests.

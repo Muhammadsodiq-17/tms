@@ -6,11 +6,11 @@ import { SESSION_COOKIE } from "../src/lib/auth-paths";
  * Invoices and payments, end to end.
  *
  * Part 1 needs no database: anonymous visitors are sent to the login page and anonymous API calls get 401.
- * Part 2 needs a running Postgres and Redis and a real session. It skips itself unless both servers answer
- * on TCP and E2E_SESSION_TOKEN holds the tms_session cookie value of a company OWNER from the dev database
- * (log in once in the browser and copy the cookie). Nothing is created or changed by part 2.
- * In CI the token comes from scripts/e2e-session.ts (see ci.yml). When CI is set, a missing prerequisite FAILS
- * part 2 instead of skipping it, so the block cannot silently stop running.
+ * Part 2 needs a running Postgres and Redis. It skips itself unless both servers answer on TCP. It seeds its
+ * own company with an ACTIVE OWNER and a session through e2e/helpers/seed, so it needs no session token from
+ * the environment and no existing data. The seeded company stays in the e2e database; the specs themselves only read.
+ * When CI is set, a missing prerequisite FAILS part 2 instead of skipping it, so the block cannot silently
+ * stop running.
  */
 
 const ROUTES_GET = [
@@ -79,7 +79,6 @@ function endpoint(url: string | undefined, fallbackPort: number): { host: string
 
 /** Null when everything part 2 needs is there; otherwise the reason to skip. */
 async function missingForSignedIn(): Promise<string | null> {
-  if ((process.env.E2E_SESSION_TOKEN ?? "") === "") return "E2E_SESSION_TOKEN is not set";
   const database = endpoint(process.env.DATABASE_URL, 5432);
   const redis = endpoint(process.env.REDIS_URL, 6379);
   if (!(await reachable(database.host, database.port))) return `Postgres is not reachable at ${database.host}:${database.port}`;
@@ -89,18 +88,32 @@ async function missingForSignedIn(): Promise<string | null> {
 
 test.describe("signed-in company owner", () => {
   let skipReason: string | null = null;
+  let ownerToken = "";
+  let disconnect: (() => Promise<void>) | undefined;
 
   test.beforeAll(async () => {
     skipReason = await missingForSignedIn();
-    // Locally a missing server or token skips part 2. In CI that would hide the whole block, so it fails loudly.
+    // Locally a missing server skips part 2. In CI that would hide the whole block, so it fails loudly.
     if (skipReason !== null && (process.env.CI ?? "") !== "") {
       throw new Error(`Signed-in finance specs cannot run in CI: ${skipReason}`);
     }
+    if (skipReason !== null) return;
+
+    // Loaded here so part 1 stays free of Prisma and Redis.
+    const seed = await import("./helpers/seed");
+    const services = seed.connectServices();
+    disconnect = () => seed.disconnectServices(services);
+    await seed.ensureCatalog(services.prisma);
+    ownerToken = (await seed.seedCompany(services, `finance ${Date.now()}`)).ownerToken;
+  });
+
+  test.afterAll(async () => {
+    await disconnect?.();
   });
 
   test.beforeEach(async ({ context, baseURL }) => {
     test.skip(skipReason !== null, skipReason ?? "");
-    await context.addCookies([{ name: SESSION_COOKIE, value: process.env.E2E_SESSION_TOKEN ?? "", url: baseURL ?? "http://localhost:3100" }]);
+    await context.addCookies([{ name: SESSION_COOKIE, value: ownerToken, url: baseURL ?? "http://localhost:3100" }]);
   });
 
   test("the invoices page opens", async ({ page }) => {

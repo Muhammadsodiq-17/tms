@@ -103,13 +103,9 @@ jobs:
       - name: Apply schema (prisma db push)
         run: npx prisma db push --skip-generate
 
-      - name: Seed demo company and owner session
-        run: |
-          npx prisma db seed
-          TOKEN="$(npx tsx scripts/e2e-session.ts)"
-          test -n "$TOKEN"
-          echo "::add-mask::$TOKEN"
-          echo "E2E_SESSION_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+      # The finance spec seeds its own owner and session (e2e/helpers/seed); no token is passed through the env.
+      - name: Seed catalog and demo company
+        run: npx prisma db seed
 
       - name: Check that the specs' service guard will pass
         run: |

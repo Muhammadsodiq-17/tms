@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { verifyOtp } from "@/server/auth/otp";
+import { OTP_BOT_PHONE_POLICY, checkOtpPhone } from "@/server/auth/rate-limit";
 import { createMemoryKv } from "@/server/kv";
 import { handleBotMessage, telegramPhone } from "./bot";
 import { createLiveTelegramProvider } from "./live";
@@ -69,10 +70,16 @@ describe("telegram sign-in", () => {
     expect(phones.rows.size).toBe(0);
   });
 
-  it("keeps the per-phone throttle", async () => {
+  it("throttles per phone on the bot's own, higher quota", async () => {
     const { share, telegram } = world();
-    for (let i = 0; i < 4; i += 1) await share();
-    expect(telegram.sent.filter((m) => /^[0-9]{6}/.test(m.text))).toHaveLength(3);
+    for (let i = 0; i <= OTP_BOT_PHONE_POLICY.limit; i += 1) await share();
+    expect(telegram.sent.filter((m) => /^[0-9]{6}/.test(m.text))).toHaveLength(OTP_BOT_PHONE_POLICY.limit);
+  });
+
+  it("leaves the web quota untouched", async () => {
+    const { share, kv } = world();
+    for (let i = 0; i <= OTP_BOT_PHONE_POLICY.limit; i += 1) await share();
+    expect((await checkOtpPhone(kv, PHONE)).allowed).toBe(true);
   });
 
   it("keeps one chat per phone and one phone per chat", async () => {

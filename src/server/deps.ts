@@ -7,7 +7,7 @@ import { createPrismaTelegramPhoneRepo } from "@/server/telegram/phones";
 import { createTelegramProvider } from "@/server/telegram/provider";
 import type { SmsProvider } from "@/server/auth/sms-provider";
 import { createStubSmsProvider } from "@/server/auth/sms-stub";
-import { createStubEmailProvider } from "@/server/email/stub";
+import { createEmailProvider } from "@/server/email/select";
 import type { EmailProvider } from "@/server/email/provider";
 import { createRedisKv } from "@/server/kv";
 import { createPermissionEngine } from "@/server/permissions/engine";
@@ -28,7 +28,6 @@ export function getDeps(): AppDeps {
   const kv = createRedisKv(getRedis);
   const repos = createPrismaRepos(prisma);
   const stubSms = createStubSmsProvider({ isProduction });
-  const stubEmail = createStubEmailProvider({ isProduction });
 
   const sms: SmsProvider = {
     name: "stub",
@@ -37,12 +36,14 @@ export function getDeps(): AppDeps {
       return stubSms.sendOtp(phone, code);
     },
   };
+  // Chosen on first use, like the OTP sender, so building the deps still reads no environment.
+  let chosenEmail: EmailProvider | undefined;
+  const pickEmail = (): EmailProvider => (chosenEmail ??= createEmailProvider(getEnv().EMAIL_PROVIDER, { isProduction }));
   const email: EmailProvider = {
-    name: "stub",
-    async send(message) {
-      if (getEnv().EMAIL_PROVIDER === "live") return { ok: false, reason: "LIVE_EMAIL_PROVIDER_NOT_CONFIGURED" };
-      return stubEmail.send(message);
+    get name() {
+      return pickEmail().name;
     },
+    send: async (message) => pickEmail().send(message),
   };
 
   // Chosen on first use, so building the deps still reads no environment.

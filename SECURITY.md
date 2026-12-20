@@ -9,6 +9,7 @@
 
 ## Rate and size limits
 - Code requests are limited by phone and IP, code checks by IP, invites to 30 per hour per company.
+- The Telegram bot counts code requests per phone on its own counter, 10 per 10 minutes (`OTP_BOT_PHONE_POLICY`), and does not use up the web quota of 3 per 10 minutes. The bot accepts only the sender's own contact in a private chat.
 - IP comes from the first `X-Forwarded-For` hop, so the proxy must overwrite that header.
 - JSON bodies are limited to 65,536 characters.
 - On the Telegram channel the response is the same whether or not a chat is found. A small timing difference remains, because only a found chat triggers a call to Telegram.
@@ -39,8 +40,8 @@
 | Route | Reason |
 |---|---|
 | auth/me, me/preferences | The user's own account |
-| notifications, notifications/preferences | The user's own notifications; scoping to verify |
-| push/subscribe | The user's own device; scoping to verify |
+| notifications, notifications/preferences | The user's own notifications and channel settings. Company and user come from the session (`requireCompany`) and are passed to every repository call; writes check `Origin`. A list returns at most 50 items and one mark-read call takes at most 100 ids |
+| push/subscribe | The user's own browser subscription. Company and user come from the session and are passed to every repository call; POST and DELETE check `Origin`. The endpoint must be an https URL of at most 2048 characters, the keys may hold URL-safe characters only, and subscriptions per user are capped (`MAX_PUSH_SUBSCRIPTIONS`, 409 `PUSH_LIMIT`). GET returns only the public VAPID key and whether the user has a subscription |
 | telegram/link | The user's own chat link |
 | tour | The user's own tour progress |
 | gps/ingest | Device call with an API key, not a user role |
@@ -55,8 +56,10 @@
 - The Telegram bot requires the linked user to be `ACTIVE`.
 - The public tracking link rejects inactive companies.
 - GPS ingest looks the API key up together with `company.isActive` and `deletedAt`, so a blocked company's trackers are refused.
-- **Known gap:** public document verify (`public/verify/[qrToken]`) does not check whether the company is active. It is read-only.
-- Tracking point and Telegram webhook account linking: blocking behaviour to verify.
+- Public document verify (`public/verify/[qrToken]`) looks the document up together with `deletedAt: null` and the company's `isActive` and `deletedAt`, so documents of blocked or deleted companies answer 404. It returns only type, number, validity and company name.
+- Tracking point (`POST /api/tracking/point`) needs a driver session and a matching `Origin`, and only accepts a point for the driver's own active order that is at most 5 minutes old. The user repository maps a user of an inactive company (`company.isActive = false`) to `BLOCKED`, so the session guards refuse that driver.
+- Telegram linking: a signed-in user creates a one-time code (`POST /api/telegram/link`) and only its hash is stored. Claiming a code in the bot checks the code and its expiry, not the company or the user: a code created before a company was blocked can still be claimed until it expires, and the bot then answers that the chat is linked.
+- After linking, every bot action loads the user and answers "not linked" unless the user is `ACTIVE`. A user of an inactive company loads as `BLOCKED`, so the bot does nothing for them.
 
 ## API keys, tokens and secrets
 - The GPS API key is returned once, on create or rotate. Only its hash (`hashToken`) and a 12-character prefix are stored.
@@ -70,7 +73,9 @@
 ## Personal data
 - Stored: names, phones, emails, lead contacts, GPS locations, IP addresses and user agents.
 - Telegram sign-in stores a phone-to-chat mapping (`TelegramPhone`), only from a contact the sender shared as their own.
-- Retention, deletion requests and legal basis: to verify.
+- Retention: webhook logs are deleted after 30 days (`WEBHOOK_RETENTION_MS`, `scripts/purge-webhook-logs.ts`). That is the only retention job in `scripts`, so stored document files are kept. Documents and companies are soft-deleted (`deletedAt`). Sessions and sign-in codes live in Redis with a time limit.
+- Deletion requests: the application has no deletion-request flow.
+- Legal basis: not defined in this repository. The operator must record it here before the first release.
 
 ## Backups
 - Postgres is dumped daily by `scripts/backup-db.sh` (host cron). Local dumps have mode `600` and are kept 14 days.

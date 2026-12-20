@@ -4,7 +4,7 @@ import { gpsMessages } from "@/lib/i18n/gps-messages";
 import type { AppLocale } from "@/lib/i18n/locales";
 import { normalizePhone } from "@/lib/phone";
 import { issueOtp } from "@/server/auth/otp";
-import { checkOtpPhone } from "@/server/auth/rate-limit";
+import { checkBotOtpPhone } from "@/server/auth/rate-limit";
 import { hashToken } from "@/server/auth/session";
 import { activeOrder, type DriverActor } from "@/server/driver/handlers";
 import { botText, type BotKey } from "./bot-messages";
@@ -85,7 +85,7 @@ async function handleContact(deps: TelegramDeps, message: IncomingMessage, conta
   await login.phones.save(phone, chatId, deps.now());
   await reply(deps, chatId, botText(locale, "loginSaved"), { replyMarkup: { remove_keyboard: true } });
 
-  const limit = await checkOtpPhone(login.kv, phone);
+  const limit = await checkBotOtpPhone(login.kv, phone);
   if (!limit.allowed) {
     return reply(deps, chatId, botText(locale, "loginThrottled", { seconds: limit.retryAfterSeconds }));
   }

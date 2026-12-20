@@ -23,6 +23,8 @@ export interface TelegramOtpSenderOptions {
   users: Pick<UserRepo, "findByPhone">;
   telegram: Pick<TelegramProvider, "send">;
   botUsername: string;
+  /** Clock for the 90-day contact check. Production passes one; without it no age check is made (tests only). */
+  now?: (() => Date) | undefined;
 }
 
 /** Always reports success, so the caller cannot tell whether a chat was found. Never logs the code. */
@@ -34,7 +36,7 @@ export function createTelegramOtpSender(options: TelegramOtpSenderOptions): OtpS
     async send(phone, code) {
       try {
         // The same lookups whether or not a chat is found. Only the send itself differs in time.
-        const [shared, user] = await Promise.all([phones.chatByPhone(phone), users.findByPhone(phone)]);
+        const [shared, user] = await Promise.all([phones.chatByPhone(phone, options.now?.()), users.findByPhone(phone)]);
         const linked =
           user !== null && user.status === "ACTIVE" && user.companyId !== null
             ? await phones.linkedChat(user.companyId, user.id)

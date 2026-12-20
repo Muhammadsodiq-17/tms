@@ -49,7 +49,7 @@
 ### OPEN_METHODS
 | Method and route | Reason |
 |---|---|
-| GET onboarding/demo | Read-only. Any signed-in user of the company may read the onboarding status of their own company (`companyId` comes from the session). POST and DELETE on the same route need SETTINGS EDIT, a same-origin request and a writable subscription |
+| GET onboarding/demo | Read-only. Any signed-in user of the company may read the onboarding status of their own company (`companyId` comes from the session). POST and DELETE on the same route need SETTINGS EDIT, a same-origin request and a writable subscription. Why GET is open to every member: **TODO (owner to fill in)** |
 
 ## Blocked companies
 - Users of an inactive company load as blocked, which refuses sign-in and session requests.
@@ -58,7 +58,7 @@
 - GPS ingest looks the API key up together with `company.isActive` and `deletedAt`, so a blocked company's trackers are refused.
 - Public document verify (`public/verify/[qrToken]`) looks the document up together with `deletedAt: null` and the company's `isActive` and `deletedAt`, so documents of blocked or deleted companies answer 404. It returns only type, number, validity and company name.
 - Tracking point (`POST /api/tracking/point`) needs a driver session and a matching `Origin`, and only accepts a point for the driver's own active order that is at most 5 minutes old. The user repository maps a user of an inactive company (`company.isActive = false`) to `BLOCKED`, so the session guards refuse that driver.
-- Telegram linking: a signed-in user creates a one-time code (`POST /api/telegram/link`) and only its hash is stored. Claiming a code in the bot checks the code and its expiry, not the company or the user: a code created before a company was blocked can still be claimed until it expires, and the bot then answers that the chat is linked.
+- Telegram linking: a signed-in user creates a one-time code (`POST /api/telegram/link`) and only its hash is stored. Claiming a code in the bot checks the code, its expiry, that the company is active and not deleted, and that the user is `ACTIVE`. Otherwise nothing is linked and the bot answers like for any invalid code.
 - After linking, every bot action loads the user and answers "not linked" unless the user is `ACTIVE`. A user of an inactive company loads as `BLOCKED`, so the bot does nothing for them.
 
 ## API keys, tokens and secrets
@@ -73,9 +73,10 @@
 ## Personal data
 - Stored: names, phones, emails, lead contacts, GPS locations, IP addresses and user agents.
 - Telegram sign-in stores a phone-to-chat mapping (`TelegramPhone`), only from a contact the sender shared as their own.
+- A stored contact counts for 90 days (`PHONE_VERIFICATION_MAX_AGE_MS`, measured from `verifiedAt`). After that the web sign-in no longer sends codes to that chat until the user shares the contact again with the bot, which starts a new 90 days. A chat linked in the settings is a separate mechanism and is not affected.
 - Retention: webhook logs are deleted after 30 days (`WEBHOOK_RETENTION_MS`, `scripts/purge-webhook-logs.ts`). That is the only retention job in `scripts`, so stored document files are kept. Documents and companies are soft-deleted (`deletedAt`). Sessions and sign-in codes live in Redis with a time limit.
 - Deletion requests: the application has no deletion-request flow.
-- Legal basis: not defined in this repository. The operator must record it here before the first release.
+- Legal basis: **TODO (owner to fill in).** Not decided in this repository.
 
 ## Backups
 - Postgres is dumped daily by `scripts/backup-db.sh` (host cron). Local dumps have mode `600` and are kept 14 days.

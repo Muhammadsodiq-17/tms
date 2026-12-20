@@ -57,6 +57,7 @@ export function getDeps(): AppDeps {
           users: repos.users,
           telegram: createTelegramProvider(getEnv().TELEGRAM_PROVIDER),
           botUsername: getEnv().TELEGRAM_BOT_USERNAME ?? "",
+          now: () => new Date(),
         }),
     }));
   const otp: OtpSender = {

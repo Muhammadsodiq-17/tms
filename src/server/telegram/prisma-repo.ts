@@ -42,6 +42,11 @@ export function createPrismaTelegramRepo(db: PrismaClient): TelegramRepo {
         select: { id: true, companyId: true, userId: true },
       });
       if (link === null) return { ok: false, reason: "INVALID" };
+      const [company, user] = await Promise.all([
+        db.company.findFirst({ where: { id: link.companyId, isActive: true, deletedAt: null }, select: { id: true } }),
+        db.user.findFirst({ where: { id: link.userId, companyId: link.companyId, status: "ACTIVE" }, select: { id: true } }),
+      ]);
+      if (company === null || user === null) return { ok: false, reason: "INACTIVE" };
       try {
         // The hash is part of the condition, so two parallel claims cannot both win.
         const updated = await db.telegramLink.updateMany({

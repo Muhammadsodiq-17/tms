@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CURRENCIES } from "@/lib/money";
 import { hasKeys, idField, isIsoDate, optionalText } from "@/server/domain/fields";
 import { zEnum } from "@/server/http";
 import type { PayrollListQuery } from "./ports";
@@ -32,6 +33,14 @@ export const updatePayrollSchema = z
   })
   .refine(hasKeys, { message: "EMPTY_PATCH" });
 
+/** All three together: amounts only make sense in the currency they are entered in. */
+export const driverPaySchema = z.strictObject({
+  payCurrency: zEnum(CURRENCIES),
+  defaultBasePayMinor: amount,
+  defaultPerTripPayMinor: amount,
+});
+
+export type DriverPayFields = z.output<typeof driverPaySchema>;
 export type CreatePayrollFields = z.output<typeof createPayrollSchema>;
 export type UpdatePayrollFields = z.output<typeof updatePayrollSchema>;
 

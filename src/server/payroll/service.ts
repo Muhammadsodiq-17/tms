@@ -1,8 +1,8 @@
 import { notFound } from "@/server/domain/http";
 import { ApiError } from "@/server/http";
 import { periodEndOf, periodStartOf } from "./period";
-import type { PayrollDeps, PayrollFailureReason, PayrollInput, PayrollRecord, PayrollWriteResult } from "./ports";
-import type { CreatePayrollFields, UpdatePayrollFields } from "./schema";
+import type { PayrollDeps, PayrollDriver, PayrollFailureReason, PayrollInput, PayrollRecord, PayrollWriteResult } from "./ports";
+import type { CreatePayrollFields, DriverPayFields, UpdatePayrollFields } from "./schema";
 
 type Deps = Pick<PayrollDeps, "payroll" | "now">;
 
@@ -96,6 +96,12 @@ export async function updatePayroll(
 
 export async function payPayroll(deps: Deps, companyId: string, id: string): Promise<PayrollRecord> {
   return unwrap(await deps.payroll.markPaid(companyId, id, deps.now()));
+}
+
+export async function updateDriverPay(deps: Deps, companyId: string, driverId: string, fields: DriverPayFields): Promise<PayrollDriver> {
+  const driver = await deps.payroll.updateDriverPay(companyId, driverId, fields);
+  if (driver === null) throw notFound();
+  return driver;
 }
 
 export async function deletePayroll(deps: Deps, companyId: string, id: string): Promise<void> {

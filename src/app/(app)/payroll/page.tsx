@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DriverPaySettings } from "@/components/app/driver-pay-settings";
 import { DeleteExpenseButton } from "@/components/app/expense-form";
 import { PayButton, PayrollEditForm, PayrollForm, type PayrollLabels } from "@/components/app/payroll-form";
 import { Badge, CARD_CLASS, CardList, EmptyState, ForbiddenNotice, NoResults, PageHeader, UpgradeNotice } from "@/components/app/ui";
@@ -102,11 +103,41 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
       />
     ) : null;
 
+  const settings = (
+    <DriverPaySettings
+      drivers={drivers.map((driver) => ({
+        id: driver.id,
+        name: driver.fullName,
+        currency: driver.payCurrency,
+        baseMinor: driver.defaultBasePayMinor.toString(),
+        perTripMinor: driver.defaultPerTripPayMinor.toString(),
+        base: minorToInput(driver.defaultBasePayMinor, driver.payCurrency),
+        perTrip: minorToInput(driver.defaultPerTripPayMinor, driver.payCurrency),
+      }))}
+      editable={canEdit && writable}
+      locale={locale}
+      labels={{
+        title: m["payroll.paySettings.title"],
+        hint: m["payroll.paySettings.hint"],
+        currency: m["payroll.paySettings.currency"],
+        base: m["payroll.base"],
+        perTrip: m["payroll.perTrip"],
+        edit: m["payroll.edit"],
+        save: m["payroll.save"],
+        cancel: m["common.cancel"],
+        failed: m["payroll.failed"],
+        invalidAmount: m["apiError.INVALID_AMOUNT"],
+      }}
+      errorText={errorText}
+    />
+  );
+
   const filtered = query.driverId !== null || query.status !== "all";
   if (page.total === 0 && !filtered) {
     return (
       <EmptyState title={m["payroll.empty.title"]} text={m["payroll.empty.text"]}>
         {addForm}
+        {settings}
       </EmptyState>
     );
   }
@@ -124,6 +155,8 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
     <>
       <PageHeader title={m["payroll.title"]} total={page.total} messages={m} action={addForm} />
       {writable ? null : <UpgradeNotice messages={m} text={m["plan.expired"]} />}
+
+      {settings}
 
       <form action="/payroll" className="grid gap-2 sm:grid-cols-3">
         <select name="driverId" aria-label={m["payroll.driver"]} defaultValue={query.driverId ?? ""} className={SELECT}>

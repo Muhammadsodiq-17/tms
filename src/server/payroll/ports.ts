@@ -12,6 +12,13 @@ export interface PayrollDriver {
   defaultPerTripPayMinor: bigint;
 }
 
+/** The pay defaults of one driver, replaced as a whole. */
+export interface DriverPaySettings {
+  payCurrency: Currency;
+  defaultBasePayMinor: bigint;
+  defaultPerTripPayMinor: bigint;
+}
+
 export interface PayrollAmounts {
   basePayMinor: bigint;
   tripCount: number;
@@ -53,6 +60,8 @@ export type PayrollWriteResult = { ok: true; entry: PayrollRecord } | PayrollFai
 export interface PayrollRepo {
   listDrivers(companyId: string): Promise<PayrollDriver[]>;
   findDriver(companyId: string, driverId: string): Promise<PayrollDriver | null>;
+  /** Replaces the pay defaults of a driver of this company; null when the driver is not in this company. */
+  updateDriverPay(companyId: string, driverId: string, pay: DriverPaySettings): Promise<PayrollDriver | null>;
   countTrips(companyId: string, driverId: string, from: Date, to: Date): Promise<number>;
   overlaps(companyId: string, driverId: string, from: Date, to: Date): Promise<boolean>;
   list(companyId: string, query: PayrollListQuery): Promise<{ items: PayrollRecord[]; total: number }>;

@@ -70,6 +70,21 @@ export function createPrismaPayrollRepo(db: PrismaClient): PayrollRepo {
       return row === null ? null : toDriver(row);
     },
 
+    async updateDriverPay(companyId, driverId, pay) {
+      // companyId is part of the condition, so a driver of another company is never touched.
+      const result = await db.driver.updateMany({
+        where: { id: driverId, companyId },
+        data: {
+          payCurrency: pay.payCurrency,
+          defaultBasePayMinor: pay.defaultBasePayMinor,
+          defaultPerTripPayMinor: pay.defaultPerTripPayMinor,
+        },
+      });
+      if (result.count === 0) return null;
+      const row = await db.driver.findFirst({ where: { id: driverId, companyId }, select: driverSelect });
+      return row === null ? null : toDriver(row);
+    },
+
     countTrips(companyId, driverId, from, to) {
       return db.order.count({ where: tripWhere(companyId, driverId, from, to) });
     },

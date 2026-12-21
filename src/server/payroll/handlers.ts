@@ -4,9 +4,9 @@ import { parseId } from "@/server/domain/http";
 import { assertSameOrigin, handle, jsonResponse, readJson } from "@/server/http";
 import { requireWritable } from "@/server/plans/writable";
 import { payrollDayOf } from "./period";
-import type { PayrollDeps, PayrollInput, PayrollRecord } from "./ports";
-import { createPayrollSchema, parsePayrollListParams, updatePayrollSchema } from "./schema";
-import { createPayroll, deletePayroll, getPayroll, payPayroll, previewPayroll, updatePayroll } from "./service";
+import type { PayrollDeps, PayrollDriver, PayrollInput, PayrollRecord } from "./ports";
+import { createPayrollSchema, driverPaySchema, parsePayrollListParams, updatePayrollSchema } from "./schema";
+import { createPayroll, deletePayroll, getPayroll, payPayroll, previewPayroll, updateDriverPay, updatePayroll } from "./service";
 
 function calculationJson(input: PayrollInput) {
   return {
@@ -99,6 +99,27 @@ export function handlePayPayroll(request: Request, deps: PayrollDeps, id: string
     assertSameOrigin(request, deps.appUrl);
     const ctx = await requireFinanceEditor(request, deps);
     return jsonResponse({ entry: payrollJson(await payPayroll(deps, ctx.companyId, parseId(id))) });
+  });
+}
+
+function driverPayJson(driver: PayrollDriver) {
+  return {
+    id: driver.id,
+    fullName: driver.fullName,
+    payCurrency: driver.payCurrency,
+    defaultBasePayMinor: minorToJson(driver.defaultBasePayMinor),
+    defaultPerTripPayMinor: minorToJson(driver.defaultPerTripPayMinor),
+  };
+}
+
+/** The pay defaults of one driver: FINANCE EDIT like the entries that use them, and the expired-subscription write block. */
+export function handleUpdateDriverPay(request: Request, deps: PayrollDeps, id: string): Promise<Response> {
+  return handle(async () => {
+    assertSameOrigin(request, deps.appUrl);
+    const ctx = await requireFinanceEditor(request, deps);
+    const driverId = parseId(id);
+    const fields = await readJson(request, driverPaySchema);
+    return jsonResponse({ driver: driverPayJson(await updateDriverPay(deps, ctx.companyId, driverId, fields)) });
   });
 }
 

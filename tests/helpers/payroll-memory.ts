@@ -31,6 +31,12 @@ function createMemoryPayrollRepo(now: () => Date) {
     async findDriver(companyId, driverId) {
       return drivers.find((d) => d.companyId === companyId && d.id === driverId) ?? null;
     },
+    async updateDriverPay(companyId, driverId, pay) {
+      const driver = drivers.find((d) => d.companyId === companyId && d.id === driverId);
+      if (driver === undefined) return null;
+      Object.assign(driver, pay);
+      return driver;
+    },
     async countTrips(companyId, driverId, from, to) {
       return orders.filter((o) => {
         const at = o.actual ?? o.planned;

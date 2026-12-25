@@ -28,7 +28,7 @@ export const MENU_ITEMS: readonly MenuItem[] = [
   { id: "orders", group: "operations", href: "/orders", available: true },
   { id: "clients", group: "operations", href: "/clients", available: true },
   { id: "cargoBoard", group: "operations", href: "/cargo-board", available: false },
-  { id: "schedule", group: "operations", href: "/schedule", available: false },
+  { id: "schedule", group: "operations", href: "/schedule", available: true },
   { id: "drivers", group: "resources", href: "/drivers", available: true },
   { id: "vehicles", group: "resources", href: "/vehicles", available: true },
   { id: "map", group: "resources", href: "/map", available: true, feature: "gps" },

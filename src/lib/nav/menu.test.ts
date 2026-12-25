@@ -17,7 +17,11 @@ describe("resolveMenu", () => {
   });
 
   it("hides unbuilt pages even when allowed", async () => {
-    expect(await ids(access(["cargoBoard", "schedule"]))).toEqual([]);
+    expect(await ids(access(["cargoBoard"]))).toEqual([]);
+  });
+
+  it("shows the schedule entry now that its page exists", async () => {
+    expect(await ids(access(["schedule"]))).toEqual(["schedule"]);
   });
 
   it("sends a missing add-on to billing", async () => {

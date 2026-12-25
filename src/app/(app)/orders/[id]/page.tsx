@@ -1,121 +1,288 @@
+import { DocumentType } from "@prisma/client";
 import Link from "next/link";
-import { Badge, ForbiddenNotice } from "@/components/app/ui";
-import { toneClass, type Tone } from "@/lib/app-ui";
+import { notFound } from "next/navigation";
+import { AssignPanel } from "@/components/app/assign-panel";
+import { StatusActions } from "@/components/app/status-actions";
+import { Badge, CARD_CLASS, ForbiddenNotice } from "@/components/app/ui";
+import { ORDER_STATUS_KEYS, localizedName, orderTone, pickErrorMessages } from "@/lib/app-ui";
 import { appMessages } from "@/lib/i18n/app-messages";
 import { fillTemplate } from "@/lib/i18n/auth-messages";
+import { complianceMessages, pickErrorTexts } from "@/lib/i18n/compliance-messages";
+import { documentMessages } from "@/lib/i18n/document-messages";
 import { orderMessages } from "@/lib/i18n/order-messages";
-import { addDays, dayColumn, formatLocal, localDayStart } from "@/lib/order-ui";
-import { isIsoDate } from "@/server/domain/fields";
-import type { PageParams } from "@/server/domain/params";
+import { formatMoney } from "@/lib/money";
+import { eventText, pickByPrefix, statusActionsOf, withCurrent } from "@/lib/order-detail";
+import { formatLocal } from "@/lib/order-ui";
+import { parseId } from "@/server/domain/http";
+import { ApiError } from "@/server/http";
+import { listFree } from "@/server/orders/availability";
 import { requireOrdersPage } from "@/server/orders/page-access";
-import { getSchedule, type ScheduleRow } from "@/server/schedule/service";
+import { getOrder } from "@/server/orders/service";
 
-const DAYS = 7;
+const LABEL = "text-xs font-medium uppercase tracking-wide text-muted";
 
-function Rows({ title, rows, fromMs, noTrips, testId }: { title: string; rows: ScheduleRow[]; fromMs: number; noTrips: string; testId: string }) {
-  return (
-    <section className="space-y-2" data-testid={testId}>
-      <h2 className="text-xl font-semibold">{title}</h2>
-      <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
-        <div className="min-w-[44rem]">
-          {rows.map((row) => (
-            <div key={row.id} data-testid="schedule-row" className="grid border-b border-line last:border-b-0" style={{ gridTemplateColumns: "9rem 1fr" }}>
-              <div className="flex items-start gap-2 px-3 py-3 text-sm font-semibold">
-                <span>{row.label}</span>
-                {row.conflicts > 0 ? <Badge tone="danger">!</Badge> : null}
-              </div>
-              <div
-                className="grid gap-0.5 py-2 pr-2"
-                style={{ gridTemplateColumns: `repeat(${DAYS}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${row.lanes}, auto)` }}
-              >
-                {row.trips.length === 0 ? <span className="col-span-full text-xs text-muted">{noTrips}</span> : null}
-                {row.trips.map((trip) => {
-                  const startMs = Date.parse(trip.start);
-                  const endMs = Date.parse(trip.end);
-                  const first = dayColumn(startMs, fromMs, DAYS);
-                  const last = dayColumn(Math.max(endMs - 1, startMs), fromMs, DAYS);
-                  const tone: Tone = trip.conflict ? "danger" : trip.overdue ? "warning" : "muted";
-                  return (
-                    <Link
-                      key={trip.id}
-                      href={`/orders/${trip.id}`}
-                      data-testid="schedule-trip"
-                      data-conflict={trip.conflict ? "true" : "false"}
-                      title={`${trip.number} · ${formatLocal(new Date(startMs))} → ${formatLocal(new Date(endMs))}`}
-                      style={{ gridColumn: `${first + 1} / ${last + 2}`, gridRow: trip.lane + 1 }}
-                      className={`truncate rounded-md border px-2 py-1 text-xs ${toneClass(tone)}`}
-                    >
-                      {trip.number} · {trip.originCity} → {trip.destinationCity}
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-export default async function SchedulePage({ searchParams }: { searchParams: Promise<PageParams> }) {
-  const access = await requireOrdersPage("SCHEDULE", "VIEW");
+export default async function OrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const access = await requireOrdersPage("ORDERS", "VIEW");
   const m = appMessages[access.locale];
   const o = orderMessages[access.locale];
   if (!access.allowed) return <ForbiddenNotice messages={m} />;
 
-  const { deps, actor } = access;
-  const params = await searchParams;
-  const requested = Array.isArray(params.from) ? params.from[0] : params.from;
-  const today = formatLocal(deps.now()).slice(0, 10);
-  const fromDay = requested !== undefined && isIsoDate(requested) ? requested : today;
-  const from = localDayStart(fromDay);
-  const schedule = await getSchedule(deps, actor, { from, days: DAYS });
-  const fromMs = from.getTime();
+  const { deps, actor, locale } = access;
+  const { id } = await params;
+
+  let detail;
+  try {
+    detail = await getOrder(deps, actor, parseId(id));
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 400)) notFound();
+    throw error;
+  }
+
+  const { view, events, next } = detail;
+  const order = view.order;
+  const isDriver = actor.role === "DRIVER";
+  const canEdit = !isDriver && (await deps.engine.can(actor.companyId, actor.role, "ORDERS", "EDIT"));
+  const canDocuments = !isDriver && (await deps.engine.can(actor.companyId, actor.role, "DOCUMENTS", "VIEW"));
+  const assignable = canEdit && (order.status === "NEW" || order.status === "ASSIGNED");
+  const free = assignable ? await listFree(deps, actor.companyId, { start: order.plannedPickupAt, end: order.plannedDeliveryAt }) : null;
+
+  const statusLabel = (status: keyof typeof ORDER_STATUS_KEYS): string => m[ORDER_STATUS_KEYS[status]];
+  const actions = statusActionsOf(next, o);
+  const errors = { ...pickErrorMessages(m), ...pickErrorTexts(complianceMessages[locale], o) };
+  const money = formatMoney(order.priceMinor, order.currency, locale);
+  const history = [...events].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const unassigned = o["orders.unassigned"];
 
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{o["schedule.title"]}</h1>
-          <p className="text-sm text-muted" data-testid="schedule-range">
-            {fromDay} → {addDays(fromDay, DAYS - 1)}
+      <div>
+        <Link href="/orders" className="text-sm text-muted underline underline-offset-2">
+          &larr; {o["orders.title"]}
+        </Link>
+        <div className="mt-1 flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-bold tracking-tight" data-testid="order-number">
+            {order.number}
+          </h1>
+          <Badge tone={orderTone(order.status)} testId="order-detail-status">
+            {statusLabel(order.status)}
+          </Badge>
+          <Badge tone="muted">{o[`orders.tab.${order.type}`]}</Badge>
+          {view.overdue === null ? null : (
+            <Badge tone="danger" testId="order-detail-overdue">
+              {view.overdue === "pickup" ? o["orders.overdue.pickup"] : o["orders.overdue.delivery"]}
+            </Badge>
+          )}
+        </div>
+        {order.status === "CANCELLED" ? (
+          <p className="mt-2 text-sm text-muted" data-testid="order-cancelled">
+            {fillTemplate(o["order.detail.cancelled"], { reason: order.cancelReason ?? "" })}
           </p>
-        </div>
-        <nav className="flex flex-wrap items-center gap-2 text-sm">
-          <Link href={`/schedule?from=${addDays(fromDay, -DAYS)}`} data-testid="schedule-prev" className="rounded-lg border border-line px-3 py-2 hover:border-ink">
-            {o["schedule.prev"]}
-          </Link>
-          <Link href={`/schedule?from=${today}`} data-testid="schedule-today" className="rounded-lg border border-line px-3 py-2 hover:border-ink">
-            {o["schedule.today"]}
-          </Link>
-          <Link href={`/schedule?from=${addDays(fromDay, DAYS)}`} data-testid="schedule-next" className="rounded-lg border border-line px-3 py-2 hover:border-ink">
-            {o["schedule.next"]}
-          </Link>
-        </nav>
+        ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <Badge tone="danger" testId="schedule-conflicts">
-          {fillTemplate(o["schedule.conflicts"], { count: schedule.conflictCount })}
-        </Badge>
-        <Badge tone="danger">{o["schedule.legend.conflict"]}</Badge>
-        <Badge tone="warning">{o["schedule.legend.overdue"]}</Badge>
-      </div>
-
-      <div className="overflow-x-auto">
-        <div className="grid min-w-[44rem] text-xs text-muted" style={{ gridTemplateColumns: "9rem 1fr" }} aria-hidden="true">
-          <span />
-          <div className="grid pr-2" style={{ gridTemplateColumns: `repeat(${DAYS}, minmax(0, 1fr))` }}>
-            {Array.from({ length: DAYS }, (_, index) => (
-              <span key={index}>{addDays(fromDay, index).slice(5)}</span>
-            ))}
+      <section className={CARD_CLASS}>
+        <dl className="grid gap-3 text-sm md:grid-cols-3">
+          <div>
+            <dt className={LABEL}>{o["order.field.client"]}</dt>
+            <dd className="font-semibold" data-testid="order-client">
+              {order.clientName}
+            </dd>
           </div>
-        </div>
-      </div>
+          <div>
+            <dt className={LABEL}>{o["assign.vehicle"]}</dt>
+            <dd className="font-semibold" data-testid="order-vehicle">
+              {order.vehiclePlate ?? unassigned}
+            </dd>
+          </div>
+          <div>
+            <dt className={LABEL}>{o["assign.driver"]}</dt>
+            <dd className="font-semibold" data-testid="order-driver">
+              {order.driverName ?? unassigned}
+            </dd>
+          </div>
+          <div>
+            <dt className={LABEL}>{o["order.field.price"]}</dt>
+            <dd className="font-semibold" data-testid="order-price">
+              {money}
+            </dd>
+          </div>
+          {order.cmrNumber === null ? null : (
+            <div>
+              <dt className={LABEL}>{o["order.field.cmr"]}</dt>
+              <dd className="font-semibold">{order.cmrNumber}</dd>
+            </div>
+          )}
+        </dl>
+      </section>
 
-      <Rows title={o["schedule.vehicles"]} rows={schedule.vehicles} fromMs={fromMs} noTrips={o["schedule.noTrips"]} testId="schedule-vehicles" />
-      <Rows title={o["schedule.drivers"]} rows={schedule.drivers} fromMs={fromMs} noTrips={o["schedule.noTrips"]} testId="schedule-drivers" />
+      <section className={CARD_CLASS}>
+        <h2 className="text-lg font-semibold">{o["order.detail.route"]}</h2>
+        <p className="font-medium">
+          {order.originCity}, {order.originCountry} &rarr; {order.destinationCity}, {order.destinationCountry}
+        </p>
+        <dl className="grid gap-3 text-sm md:grid-cols-2">
+          {order.originAddress === null ? null : (
+            <div>
+              <dt className={LABEL}>{o["order.field.originAddress"]}</dt>
+              <dd>{order.originAddress}</dd>
+            </div>
+          )}
+          {order.destinationAddress === null ? null : (
+            <div>
+              <dt className={LABEL}>{o["order.field.destinationAddress"]}</dt>
+              <dd>{order.destinationAddress}</dd>
+            </div>
+          )}
+          {order.borderCrossing === null ? null : (
+            <div>
+              <dt className={LABEL}>{o["order.field.border"]}</dt>
+              <dd>{order.borderCrossing}</dd>
+            </div>
+          )}
+          {order.customsNotes === null ? null : (
+            <div>
+              <dt className={LABEL}>{o["order.field.customs"]}</dt>
+              <dd>{order.customsNotes}</dd>
+            </div>
+          )}
+        </dl>
+      </section>
+
+      <section className={CARD_CLASS}>
+        <h2 className="text-lg font-semibold">{o["order.detail.cargo"]}</h2>
+        <dl className="grid gap-3 text-sm md:grid-cols-3">
+          <div>
+            <dt className={LABEL}>{o["order.field.category"]}</dt>
+            <dd className="font-semibold">
+              {localizedName({ name: order.categoryName, nameRu: order.categoryNameRu, nameEn: order.categoryNameEn }, locale)}
+            </dd>
+          </div>
+          <div>
+            <dt className={LABEL}>{o["order.field.weight"]}</dt>
+            <dd className="font-semibold">{order.weightKg}</dd>
+          </div>
+          {order.volumeM3 === null ? null : (
+            <div>
+              <dt className={LABEL}>{o["order.field.volume"]}</dt>
+              <dd className="font-semibold">{order.volumeM3}</dd>
+            </div>
+          )}
+        </dl>
+        <p className="text-sm">{order.cargoDescription}</p>
+        {order.notes === null || order.notes === "" ? null : (
+          <p className="text-sm">
+            <span className="font-medium">{o["order.field.notes"]}: </span>
+            {order.notes}
+          </p>
+        )}
+      </section>
+
+      <section className={CARD_CLASS}>
+        <h2 className="text-lg font-semibold">{o["order.detail.schedule"]}</h2>
+        <dl className="grid gap-3 text-sm md:grid-cols-2">
+          <div>
+            <dt className={LABEL}>{o["order.field.pickup"]}</dt>
+            <dd className="font-semibold">{formatLocal(order.plannedPickupAt)}</dd>
+          </div>
+          <div>
+            <dt className={LABEL}>{o["order.field.delivery"]}</dt>
+            <dd className="font-semibold">{formatLocal(order.plannedDeliveryAt)}</dd>
+          </div>
+          {order.actualPickupAt === null ? null : (
+            <div>
+              <dt className={LABEL}>{o["order.detail.actualPickup"]}</dt>
+              <dd className="font-semibold">{formatLocal(order.actualPickupAt)}</dd>
+            </div>
+          )}
+          {order.actualDeliveryAt === null ? null : (
+            <div>
+              <dt className={LABEL}>{o["order.detail.actualDelivery"]}</dt>
+              <dd className="font-semibold">{formatLocal(order.actualDeliveryAt)}</dd>
+            </div>
+          )}
+        </dl>
+      </section>
+
+      {actions.length > 0 && (isDriver || canEdit) ? (
+        <StatusActions
+          orderId={order.id}
+          actions={actions}
+          labels={{ reason: o["statusAction.reason"], confirmCancel: o["statusAction.confirmCancel"] }}
+          errors={errors}
+        />
+      ) : null}
+
+      {free === null ? null : (
+        <section className="space-y-3">
+          <h2 className="text-lg font-semibold">{o["assign.title"]}</h2>
+          <AssignPanel
+            orderId={order.id}
+            vehicles={withCurrent(
+              free.vehicles.map((vehicle) => ({ id: vehicle.id, label: vehicle.plate })),
+              { id: order.vehicleId, label: order.vehiclePlate },
+            )}
+            drivers={withCurrent(
+              free.drivers.map((driver) => ({ id: driver.id, label: driver.fullName })),
+              { id: order.driverId, label: order.driverName },
+            )}
+            initial={{ vehicleId: order.vehicleId ?? "", driverId: order.driverId ?? "" }}
+            suggested={false}
+            labels={{
+              vehicle: o["assign.vehicle"],
+              driver: o["assign.driver"],
+              choose: o["assign.choose"],
+              confirm: o["assign.confirm"],
+              confirming: o["assign.confirming"],
+              reasons: o["assign.reasons"],
+              suggestion: o["assign.suggestion"],
+              noFree: o["assign.noFree"],
+              conflict: o["assign.conflict"],
+              resources: { vehicle: o["assign.resource.vehicle"], driver: o["assign.resource.driver"] },
+            }}
+            docTypes={pickByPrefix(documentMessages[locale] as Readonly<Record<string, string | undefined>>, "documents.type.", Object.values(DocumentType))}
+            docIssues={{
+              MISSING: o["docIssue.MISSING"],
+              EXPIRED: o["docIssue.EXPIRED"],
+              NO_EXPIRY: o["docIssue.NO_EXPIRY"],
+              EXPIRES_BEFORE_TRIP_END: o["docIssue.EXPIRES_BEFORE_TRIP_END"],
+              EXPIRING_SOON: o["docIssue.EXPIRING_SOON"],
+            }}
+            errors={errors}
+          />
+        </section>
+      )}
+
+      {canDocuments ? (
+        <section className={CARD_CLASS}>
+          <h2 className="text-lg font-semibold">{o["order.detail.documents"]}</h2>
+          <div className="flex flex-wrap gap-3">
+            {order.type === "INTERNATIONAL" ? (
+              <a href={`/api/documents/cmr/${order.id}`} data-testid="order-cmr-pdf" className="h-11 rounded-lg border border-line px-5 py-2.5 text-sm font-semibold">
+                {o["order.detail.cmrPdf"]}
+              </a>
+            ) : (
+              <a href={`/api/documents/ttn/${order.id}`} data-testid="order-ttn-pdf" className="h-11 rounded-lg border border-line px-5 py-2.5 text-sm font-semibold">
+                {o["order.detail.ttnPdf"]}
+              </a>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      <section className={CARD_CLASS}>
+        <h2 className="text-lg font-semibold">{o["order.detail.timeline"]}</h2>
+        <ol className="flex flex-col divide-y divide-line">
+          {history.map((event) => (
+            <li key={event.id} data-testid="order-event" className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-sm">
+              <span className="min-w-0 flex-1 font-medium">{eventText(event, o, statusLabel)}</span>
+              <span className="text-muted">
+                {formatLocal(event.createdAt)}
+                {event.actorName === null ? "" : ` \u00b7 ${event.actorName}`}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </section>
     </>
   );
 }

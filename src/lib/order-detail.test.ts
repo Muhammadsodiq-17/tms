@@ -28,7 +28,7 @@ describe("eventText", () => {
   });
 
   it("falls back to the code of a type without a label", () => {
-    expect(eventText({ type: "NO_SUCH_EVENT" as never, fromStatus: null, toStatus: null, note: null }, o, label)).toBe("NO_SUCH_EVENT");
+    expect(eventText({ type: "NO_SUCH_EVENT", fromStatus: null, toStatus: null, note: null }, o, label)).toBe("NO_SUCH_EVENT");
   });
 });
 

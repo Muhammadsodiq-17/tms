@@ -1,10 +1,10 @@
-import type { OrderEventType, OrderStatus } from "@prisma/client";
+import type { OrderStatus } from "@prisma/client";
 import { fillTemplate } from "@/lib/i18n/auth-messages";
 
 type Texts = Readonly<Record<string, string | undefined>>;
 
 export interface EventLike {
-  type: OrderEventType;
+  type: string;
   fromStatus: OrderStatus | null;
   toStatus: OrderStatus | null;
   note: string | null;

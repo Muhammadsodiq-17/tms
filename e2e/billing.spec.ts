@@ -209,71 +209,42 @@ test.describe("with a session", () => {
     expect(await prisma.addOnLead.count({ where: { companyId: other.companyId } })).toBe(0);
   });
 
-  test("an add-on request marks the add-on as requested and a second request is refused", async ({
-    page,
-    context,
-    baseURL,
-  }) => {
-    const { prisma } = services();
+  test("a plan request changes nothing until a superadmin approves it", async ({ page, context, baseURL }) => {
+    const { prisma, store } = services();
     const mine = await seedCompany(randomBytes(4).toString("hex"), "TRIAL");
     await signIn(context, baseURL, mine.token);
     await page.goto("/settings/billing");
 
-    await page.getByTestId("addon-request-GPS").click();
-    await page.getByTestId("request-name").fill("Aziz Karimov");
-    await page.getByTestId("request-phone").fill("+998 90 123 45 67");
-    await page.getByTestId("request-submit").click();
+    await page.getByTestId("plan-action-STARTER").click();
+    await page.getByTestId("plan-request-submit").click();
+    await expect(page.getByTestId("plan-request-status")).toHaveAttribute("data-status", "PENDING");
+    await expect(page.getByTestId("plan-action-STARTER")).toBeDisabled();
+    const direct = await postJson(page, "/api/billing/subscription", { planCode: "STARTER" });
+    expect(direct.body.error.code).toBe("PLAN_CHANGE_REQUIRES_APPROVAL");
+    const before = await getJson(page, "/api/billing/subscription");
+    expect(before.body.subscription).toMatchObject({ planCode: "TRIAL" });
 
-    await expect(page.getByTestId("addon-state-GPS")).toHaveAttribute("data-state", "REQUESTED");
-    await expect(page.getByTestId("addon-request-GPS")).toHaveCount(0);
-
-    const lead = await prisma.addOnLead.findFirstOrThrow({ where: { companyId: mine.companyId } });
-    expect(lead).toMatchObject({ kind: "ADDON", addOnCode: "GPS", requestedById: mine.userId, status: "NEW" });
-
-    const again = await postJson(page, "/api/billing/request", {
-      kind: "ADDON",
-      code: "GPS",
-      contactName: "Aziz Karimov",
-      contactPhone: "+998 90 123 45 67",
+    const admin = await prisma.user.create({
+      data: { role: "SUPERADMIN", status: "ACTIVE", fullName: "E2E Admin", phone: `+99890${randomInt(1_000_000, 9_999_999)}` },
     });
-    expect(again.status).toBe(409);
-    expect(again.body.error.code).toBe("ALREADY_REQUESTED");
-  });
+    const token = randomBytes(32).toString("base64url");
+    await store.set(
+      `session:${createHash("sha256").update(token).digest("hex")}`,
+      JSON.stringify({ userId: admin.id, createdAt: new Date().toISOString() }),
+      "EX",
+      600,
+    );
+    const row = await prisma.planChangeRequest.findFirstOrThrow({ where: { companyId: mine.companyId } });
+    await signIn(context, baseURL, token);
+    await page.goto("/admin/plan-requests");
+    await page.getByTestId(`plan-request-${row.id}`).locator("button").first().click();
+    await expect(page.getByTestId(`plan-request-${row.id}`)).toHaveCount(0);
 
-  test("buying a plan and switching add-ons works only where the server allows the stub", async ({
-    page,
-    context,
-    baseURL,
-  }) => {
-    const mine = await seedCompany(randomBytes(4).toString("hex"), "TRIAL");
     await signIn(context, baseURL, mine.token);
     await page.goto("/settings/billing");
-
-    const addOns = await getJson(page, "/api/billing/addons");
-    const stubOn = addOns.body.stubActivation === true;
-
-    if (stubOn) {
-      await page.getByTestId("addon-activate-ANALYTICS").click();
-      await expect(page.getByTestId("addon-state-ANALYTICS")).toHaveAttribute("data-state", "ACTIVE");
-      await page.getByTestId("addon-deactivate-ANALYTICS").click();
-      await expect(page.getByTestId("addon-state-ANALYTICS")).toHaveAttribute("data-state", "AVAILABLE");
-
-      await page.getByTestId("plan-action-STARTER").click();
-      await expect(page.getByTestId("plan-STARTER")).toHaveAttribute("data-current", "true");
-      await expect(page.getByTestId("billing-banner")).toHaveCount(0);
-      const subscription = await getJson(page, "/api/billing/subscription");
-      expect(subscription.body.subscription).toMatchObject({ planCode: "STARTER", status: "ACTIVE", readOnly: false });
-    } else {
-      await expect(page.getByTestId("addon-activate-ANALYTICS")).toHaveCount(0);
-      const refused = await postJson(page, "/api/billing/addons", { code: "ANALYTICS", action: "activate" });
-      expect(refused.status).toBe(403);
-      expect(refused.body.error.code).toBe("STUB_NOT_ALLOWED");
-
-      await page.getByTestId("plan-action-STARTER").click();
-      await expect(page.getByTestId("billing-notice")).toHaveAttribute("data-kind", "error");
-      const subscription = await getJson(page, "/api/billing/subscription");
-      expect(subscription.body.subscription).toMatchObject({ planCode: "TRIAL", status: "TRIAL" });
-    }
+    await expect(page.getByTestId("plan-STARTER")).toHaveAttribute("data-current", "true");
+    await expect(page.getByTestId("plan-request-status")).toHaveAttribute("data-status", "APPROVED");
+    await prisma.user.delete({ where: { id: admin.id } });
   });
 
   test("an expired company can read but not write, while a trial company can write", async ({ page, context, baseURL }) => {

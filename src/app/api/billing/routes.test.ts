@@ -63,33 +63,17 @@ describe("route wiring", () => {
     expect((await requestRoute.POST(jsonRequest("POST", "/api/billing/request", { body: { kind: "ENTERPRISE", ...CONTACT } }))).status).toBe(401);
   });
 
-  it("serves the subscription and buys a plan for the session's company only", async () => {
-    const before = await call(subscriptionRoute.GET, "GET", "/api/billing/subscription", a.ownerId);
-    expect(before.status).toBe(200);
-    expect(before.body).toMatchObject({ subscription: { planCode: "TRIAL", status: "TRIAL" } });
-
-    const bought = await call(subscriptionRoute.POST, "POST", "/api/billing/subscription", a.ownerId, {
-      planCode: "STARTER",
-      companyId: b.companyId,
-    });
-    expect(bought.status).toBe(200);
-    expect(bought.body).toMatchObject({ status: "ACTIVE", planCode: "STARTER" });
-
-    const forB = await call(subscriptionRoute.GET, "GET", `/api/billing/subscription?companyId=${a.companyId}`, b.ownerId);
-    expect(forB.body).toMatchObject({ subscription: { planCode: "TRIAL", status: "TRIAL" } });
-    expect(w.activations.map((entry) => entry.companyId)).toEqual([a.companyId]);
+  it("refuses direct plan and add-on activation", async () => {
+    const bought = await call(subscriptionRoute.POST, "POST", "/api/billing/subscription", a.ownerId, { planCode: "STARTER" });
+    expect(bought.status).toBe(409);
+    const activated = await call(addonsRoute.POST, "POST", "/api/billing/addons", a.ownerId, { code: "GPS", action: "activate" });
+    expect(activated.status).toBe(409);
+    expect(w.activations).toHaveLength(0);
   });
 
-  it("lists and changes add-ons per company", async () => {
-    const activated = await call(addonsRoute.POST, "POST", "/api/billing/addons", a.ownerId, { code: "GPS", action: "activate" });
-    expect(activated.status).toBe(200);
-
-    const states = async (userId: string) => {
-      const result = await call(addonsRoute.GET, "GET", "/api/billing/addons", userId);
-      return Object.fromEntries((result.body.addOns as Array<{ code: string; state: string }>).map((entry) => [entry.code, entry.state]));
-    };
-    expect((await states(a.ownerId)).GPS).toBe("ACTIVE");
-    expect((await states(b.ownerId)).GPS).toBe("AVAILABLE");
+  it("serves each company its own subscription", async () => {
+    const forB = await call(subscriptionRoute.GET, "GET", `/api/billing/subscription?companyId=${a.companyId}`, b.ownerId);
+    expect(forB.body).toMatchObject({ subscription: { planCode: "TRIAL", status: "TRIAL" } });
   });
 
   it("creates leads for the session's company and user", async () => {

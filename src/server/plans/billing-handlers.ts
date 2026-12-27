@@ -1,10 +1,8 @@
 import { AddOnCode } from "@prisma/client";
 import { z } from "zod";
-import { PLAN_CODES } from "@/lib/catalog";
 import { requirePermission } from "@/server/auth/guards";
 import { ApiError, assertSameOrigin, handle, jsonResponse, phoneField, readJson, zEnum } from "@/server/http";
 import {
-  activateAddOn,
   deactivateAddOn,
   listAddOns,
   requestAddOn,
@@ -101,46 +99,11 @@ export function handleGetSubscription(request: Request, deps: BillingDeps): Prom
 
 // ───── POST /api/billing/subscription ─────
 
-const activatePlanBody = z.object({ planCode: zEnum(PLAN_CODES) });
-
+/** Plans change only through an approved request (see requests.ts). Kept so old clients get a clear answer. */
 export function handleActivatePlan(request: Request, deps: BillingDeps): Promise<Response> {
   return handle(async () => {
-    const ctx = await requireBillingEditor(request, deps);
-    const body = await readJson(request, activatePlanBody);
-
-    const plan = (await deps.billing.listPlans()).find((offer) => offer.code === body.planCode);
-    if (plan === undefined) throw new ApiError(404, "PLAN_NOT_FOUND");
-    if (!isSelfServe(plan.code)) {
-      throw new ApiError(409, "PLAN_NOT_PURCHASABLE", { planCode: plan.code, contact: plan.code === "ENTERPRISE" });
-    }
-    if (deps.payments.name === "stub" && !deps.allowStubActivation) throw new ApiError(403, "STUB_NOT_ALLOWED");
-    if ((await getSubscriptionState(deps, ctx.companyId)) === null) {
-      throw new ApiError(402, "NO_SUBSCRIPTION", { upgrade: true });
-    }
-
-    const now = deps.now();
-    const checkout = await deps.payments.createCheckout({
-      reference: `${ctx.companyId}-${plan.code}-${now.getTime()}`,
-      companyId: ctx.companyId,
-      description: `${plan.name}, ${BILLING_PERIOD_DAYS} days`,
-      amountMinor: plan.monthlyPriceMinor,
-      currency: plan.currency,
-    });
-    if (!checkout.ok) throw new ApiError(503, "PAYMENT_PROVIDER_UNAVAILABLE", { reason: checkout.reason });
-    if (checkout.status === "PENDING") {
-      return jsonResponse({ status: "PENDING", checkoutUrl: checkout.checkoutUrl }, 202);
-    }
-
-    const result = await deps.billing.activatePlan(ctx.companyId, plan.code, now, BILLING_PERIOD_DAYS);
-    if (result === "no_subscription") throw new ApiError(402, "NO_SUBSCRIPTION", { upgrade: true });
-    if (result === "plan_not_found") throw new ApiError(404, "PLAN_NOT_FOUND");
-
-    const state = await getSubscriptionState(deps, ctx.companyId);
-    return jsonResponse({
-      status: "ACTIVE",
-      planCode: plan.code,
-      subscription: state === null ? null : serializeState(state),
-    });
+    await requireBillingEditor(request, deps);
+    throw new ApiError(409, "PLAN_CHANGE_REQUIRES_APPROVAL");
   });
 }
 
@@ -161,8 +124,8 @@ export function handleAddOnAction(request: Request, deps: BillingDeps): Promise<
   return handle(async () => {
     const ctx = await requireBillingEditor(request, deps);
     const body = await readJson(request, addOnActionBody);
-    if (body.action === "activate") await activateAddOn(deps, ctx.companyId, body.code, "stub");
-    else await deactivateAddOn(deps, ctx.companyId, body.code);
+    if (body.action === "activate") throw new ApiError(409, "PLAN_CHANGE_REQUIRES_APPROVAL");
+    await deactivateAddOn(deps, ctx.companyId, body.code);
     const views = await listAddOns(deps, ctx.companyId);
     return jsonResponse({ addOns: views.map(serializeAddOn), stubActivation: deps.allowStubActivation });
   });

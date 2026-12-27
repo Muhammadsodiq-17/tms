@@ -86,3 +86,11 @@
 
 ## Document templates
 - TTN, CMR and invoice templates must be verified against current official requirements before use.
+
+## Plan changes need approval
+
+- A company cannot change its plan or switch on an add-on by itself. It files a request; only a SUPERADMIN approves or rejects it.
+- `POST /api/billing/subscription` and add-on `activate` answer 409 `PLAN_CHANGE_REQUIRES_APPROVAL` in every environment.
+- One open request per company is enforced by a unique column. Approval claims the pending row in one transaction.
+- Submit, approve and reject are audited. No card data is stored.
+- No API creates or promotes a SUPERADMIN.

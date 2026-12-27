@@ -5,6 +5,8 @@ import { appMessages } from "@/lib/i18n/app-messages";
 import { complianceMessages, pickErrorTexts } from "@/lib/i18n/compliance-messages";
 import { orderMessages } from "@/lib/i18n/order-messages";
 import { CURRENCIES } from "@/lib/money";
+import { countryOptions } from "@/lib/countries";
+import { orderValidationText } from "@/lib/order-validation";
 import { requireOrdersPage } from "@/server/orders/page-access";
 
 export default async function NewOrderPage() {
@@ -27,6 +29,8 @@ export default async function NewOrderPage() {
         clients={clients.items.map((client) => ({ id: client.id, label: client.name }))}
         categories={categories.map((category) => ({ id: category.id, label: localizedName(category, locale) }))}
         currencies={CURRENCIES}
+        countries={countryOptions(locale)}
+        validation={orderValidationText[locale]}
         labels={{
           type: o["order.field.type"], typeLocal: o["orders.tab.LOCAL"], typeInternational: o["orders.tab.INTERNATIONAL"],
           client: o["order.field.client"], category: o["order.field.category"], description: o["order.field.description"],

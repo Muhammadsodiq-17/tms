@@ -61,6 +61,10 @@ const UZ: StaffTable = {
     title: "Obuna tugamoqda",
     body: `Obuna ${p.endsOn} da tugaydi (${p.daysLeft} kun qoldi).`,
   }),
+  PLAN_REQUEST_DECIDED: (p) =>
+    p.approved
+      ? { title: "Tarif so'rovi tasdiqlandi", body: "O'zgarishlar faollashtirildi." }
+      : { title: "Tarif so'rovi rad etildi", body: `Sabab: ${p.reason ?? "-"}` },
 };
 
 const RU: StaffTable = {
@@ -89,6 +93,10 @@ const RU: StaffTable = {
     title: "Подписка заканчивается",
     body: `Подписка действует до ${p.endsOn} (осталось ${p.daysLeft} дн.).`,
   }),
+  PLAN_REQUEST_DECIDED: (p) =>
+    p.approved
+      ? { title: "Заявка на тариф одобрена", body: "Изменения вступили в силу." }
+      : { title: "Заявка на тариф отклонена", body: `Причина: ${p.reason ?? "-"}` },
 };
 
 const EN: StaffTable = {
@@ -117,6 +125,10 @@ const EN: StaffTable = {
     title: "Subscription ending",
     body: `Your subscription ends on ${p.endsOn} (${p.daysLeft} day(s) left).`,
   }),
+  PLAN_REQUEST_DECIDED: (p) =>
+    p.approved
+      ? { title: "Plan request approved", body: "The changes are now active." }
+      : { title: "Plan request rejected", body: `Reason: ${p.reason ?? "-"}` },
 };
 
 const STAFF: Readonly<Record<AppLocale, StaffTable>> = { uz: UZ, ru: RU, en: EN };
@@ -138,6 +150,8 @@ export function renderStaff(event: AnyEvent, locale: AppLocale): Text {
       return table.INVOICE_OVERDUE(event.payload);
     case "SUBSCRIPTION_ENDING":
       return table.SUBSCRIPTION_ENDING(event.payload);
+    case "PLAN_REQUEST_DECIDED":
+      return table.PLAN_REQUEST_DECIDED(event.payload);
   }
 }
 

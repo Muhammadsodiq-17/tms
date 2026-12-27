@@ -4,6 +4,14 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { apiErrorText, parseApiFailure, type ErrorMessages } from "@/lib/app-ui";
 import { MoneyError, minorToJson, parseMinor, type CurrencyCode } from "@/lib/money";
+import {
+  MAX_DATE,
+  MIN_DATE,
+  checkOrderForm,
+  issuesFromApi,
+  type FieldIssue,
+  type OrderValidationText,
+} from "@/lib/order-validation";
 import { useHydrated } from "@/lib/use-hydrated";
 
 export interface OrderFormLabels {
@@ -37,6 +45,8 @@ interface OrderFormProps {
   clients: ReadonlyArray<{ id: string; label: string }>;
   categories: ReadonlyArray<{ id: string; label: string }>;
   currencies: readonly CurrencyCode[];
+  countries: ReadonlyArray<{ id: string; label: string }>;
+  validation: OrderValidationText;
   labels: OrderFormLabels;
   errors: ErrorMessages;
 }
@@ -48,7 +58,7 @@ function toIso(value: string): string | null {
   return value === "" || Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-export function OrderForm({ clients, categories, currencies, labels, errors }: OrderFormProps) {
+export function OrderForm({ clients, categories, currencies, countries, validation, labels, errors }: OrderFormProps) {
   const router = useRouter();
   const hydrated = useHydrated();
   const [type, setType] = useState<"LOCAL" | "INTERNATIONAL">("LOCAL");
@@ -58,15 +68,25 @@ export function OrderForm({ clients, categories, currencies, labels, errors }: O
   const [pending, setPending] = useState(false);
   const set = (name: string, value: string): void => setV((current) => ({ ...current, [name]: value }));
   const international = type === "INTERNATIONAL";
+  const [issues, setIssues] = useState<FieldIssue[]>([]);
+  const invalid = (name: string): boolean => issues.some((issue) => issue.field === name);
+  const border = (name: string): string => (invalid(name) ? `${INPUT} !border-danger-line ring-2 ring-danger-line` : INPUT);
+  const fieldLabel: Record<string, string> = { ...labels, clientId: labels.client, cargoCategoryId: labels.category };
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     setError(null);
+    const required = ["clientId", "cargoCategoryId", "description", "weight", "price", "originCity", "destinationCity", "pickup", "delivery"];
+    if (international) required.push("originCountry", "destinationCountry", "border", "cmr");
+    const found = checkOrderForm(v, required);
+    setIssues(found);
+    if (found.length > 0) return;
     let priceMinor: string;
     try {
       priceMinor = minorToJson(parseMinor(v.price ?? "", currency));
     } catch (failure) {
       if (!(failure instanceof MoneyError)) throw failure;
+      setIssues([{ field: "price", code: "INVALID" }]);
       setError(apiErrorText(errors, { code: "INVALID_PRICE" }));
       return;
     }
@@ -117,7 +137,9 @@ export function OrderForm({ clients, categories, currencies, labels, errors }: O
         router.push(`/orders/${order.id}`);
         return;
       }
-      setError(apiErrorText(errors, parseApiFailure(data)));
+      const fieldIssues = issuesFromApi(data);
+      setIssues(fieldIssues);
+      if (fieldIssues.length === 0) setError(apiErrorText(errors, parseApiFailure(data)));
     } catch {
       setError(apiErrorText(errors, { code: "NETWORK" }));
     } finally {
@@ -133,16 +155,19 @@ export function OrderForm({ clients, categories, currencies, labels, errors }: O
         type={extra.type ?? "text"}
         step={extra.step}
         required={extra.required}
+        min={extra.type === "datetime-local" ? MIN_DATE : undefined}
+        max={extra.type === "datetime-local" ? MAX_DATE : undefined}
+        aria-invalid={invalid(name)}
         value={v[name] ?? ""}
         onChange={(event) => set(name, event.target.value)}
-        className={INPUT}
+        className={border(name)}
       />
     </label>
   );
   const select = (name: string, label: string, options: ReadonlyArray<{ id: string; label: string }>) => (
     <label key={name} className="flex flex-col gap-1 text-sm">
       <span className="font-medium">{label}</span>
-      <select data-testid={`order-${name}`} required value={v[name] ?? ""} onChange={(event) => set(name, event.target.value)} className={INPUT}>
+      <select data-testid={`order-${name}`} required aria-invalid={invalid(name)} value={v[name] ?? ""} onChange={(event) => set(name, event.target.value)} className={border(name)}>
         {options.map((option) => (
           <option key={option.id} value={option.id}>
             {option.label}
@@ -153,7 +178,7 @@ export function OrderForm({ clients, categories, currencies, labels, errors }: O
   );
 
   return (
-    <form onSubmit={(event) => void submit(event)} data-testid="order-form" data-ready={hydrated ? "true" : "false"} className="grid gap-4 rounded-2xl border border-line bg-surface p-5 sm:grid-cols-2">
+    <form noValidate onSubmit={(event) => void submit(event)} data-testid="order-form" data-ready={hydrated ? "true" : "false"} className="grid gap-4 rounded-2xl border border-line bg-surface p-5 sm:grid-cols-2">
       <label className="flex flex-col gap-1 text-sm">
         <span className="font-medium">{labels.type}</span>
         <select data-testid="order-type" value={type} onChange={(event) => setType(event.target.value === "INTERNATIONAL" ? "INTERNATIONAL" : "LOCAL")} className={INPUT}>
@@ -177,10 +202,10 @@ export function OrderForm({ clients, categories, currencies, labels, errors }: O
           ))}
         </select>
       </label>
-      {international ? text("originCountry", labels.originCountry, { required: true }) : null}
+      {international ? select("originCountry", labels.originCountry, [{ id: "", label: validation.choose }, ...countries]) : null}
       {text("originCity", labels.originCity, { required: true })}
       {text("originAddress", labels.originAddress)}
-      {international ? text("destinationCountry", labels.destinationCountry, { required: true }) : null}
+      {international ? select("destinationCountry", labels.destinationCountry, [{ id: "", label: validation.choose }, ...countries]) : null}
       {text("destinationCity", labels.destinationCity, { required: true })}
       {text("destinationAddress", labels.destinationAddress)}
       {text("pickup", labels.pickup, { required: true, type: "datetime-local" })}
@@ -189,6 +214,13 @@ export function OrderForm({ clients, categories, currencies, labels, errors }: O
       {international ? text("cmr", labels.cmr, { required: true }) : null}
       {international ? text("customs", labels.customs, { wide: true }) : null}
       {text("notes", labels.notes, { wide: true })}
+      {issues.length === 0 ? null : (
+        <ul role="alert" data-testid="order-issues" className="rounded-lg border border-danger-line bg-danger-bg px-3 py-2 text-sm text-danger-fg sm:col-span-2">
+          {issues.map((issue) => (
+            <li key={`${issue.field}-${issue.code}`}>{`${fieldLabel[issue.field] ?? issue.field}: ${validation[issue.code]}`}</li>
+          ))}
+        </ul>
+      )}
       {error === null ? null : (
         <p role="alert" data-testid="order-error" className="rounded-lg border border-line bg-bg px-3 py-2 text-sm sm:col-span-2">
           {error}

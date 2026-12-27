@@ -15,7 +15,10 @@ const instantField = z
   .string()
   .trim()
   .max(40)
-  .refine((value) => parseInstant(value) !== null, { message: "INVALID_DATE" })
+  .refine((value) => {
+    const year = parseInstant(value)?.getUTCFullYear();
+    return year !== undefined && year >= 2000 && year <= 2100;
+  }, { message: "INVALID_DATE" })
   .transform((value) => parseInstant(value) ?? new Date(Number.NaN));
 
 /** Minor units as a digit string, greater than zero. Money never travels as a float. */

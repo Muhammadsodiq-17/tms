@@ -1,9 +1,11 @@
 import { AddOnCode, LeadStatus } from "@prisma/client";
 import { headers } from "next/headers";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdminPanel } from "@/components/app/admin-panel";
 import { IntegrationsPanel } from "@/components/app/integrations-panel";
 import { appMessages } from "@/lib/i18n/app-messages";
+import { planRequestMessages } from "@/lib/i18n/plan-request-messages";
 import { requireSuperadmin } from "@/server/auth/require-superadmin";
 import { getDeps } from "@/server/deps";
 import { ApiError } from "@/server/http";
@@ -18,7 +20,8 @@ export default async function AdminPage() {
     if (error instanceof ApiError) notFound();
     throw error;
   }
-  const m = appMessages[(await deps.users.findById(userId))?.locale ?? "uz"];
+  const locale = (await deps.users.findById(userId))?.locale ?? "uz";
+  const m = appMessages[locale];
   const t = {
     search: m["admin.search"], block: m["admin.block"], unblock: m["admin.unblock"], blocked: m["admin.blocked"],
     reason: m["admin.reason"], plan: m["admin.plan"], change: m["admin.change"], addons: m["admin.addons"],
@@ -28,6 +31,9 @@ export default async function AdminPage() {
   return (
     <>
       <h1 className="mb-4 text-2xl font-bold text-ink">{m["admin.title"]}</h1>
+      <Link href="/admin/plan-requests" className="mb-4 inline-block font-semibold underline underline-offset-2">
+        {planRequestMessages[locale]["admin.title"]}
+      </Link>
       <AdminPanel t={t} codes={Object.values(AddOnCode)} statuses={Object.values(LeadStatus)} />
       <IntegrationsPanel
         t={{

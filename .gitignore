@@ -15,3 +15,5 @@ next-env.d.ts
 .idea/
 context-*.txt
 backups/
+
+collect-*.ps1

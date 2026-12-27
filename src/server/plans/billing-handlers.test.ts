@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { ADD_ONS, PLANS } from "@/lib/catalog";
-import { createLiveCardProvider, type CardPaymentProvider } from "@/server/billing/providers";
 import { createBillingWorld, type BillingWorld, type BillingWorldOptions } from "../../../tests/helpers/billing";
 import { DAY_MS, makePlan } from "../../../tests/helpers/entitlements";
 import { bodyOf, jsonRequest } from "../../../tests/helpers/memory";
@@ -175,118 +174,13 @@ describe("GET /api/billing/subscription", () => {
 });
 
 describe("POST /api/billing/subscription", () => {
-  it("pays through the stub, activates the plan for 30 days and leaves other companies alone", async () => {
-    const { w, a, b } = setup();
-    const { status, body } = await buyPlan(w, a.ownerId, "STARTER");
-    expect(status).toBe(200);
-    expect(body).toMatchObject({
-      status: "ACTIVE",
-      planCode: "STARTER",
-      subscription: {
-        planCode: "STARTER",
-        status: "ACTIVE",
-        readOnly: false,
-        banner: { kind: "none" },
-        currentPeriodEnd: new Date(w.ent.clock.value + 30 * DAY_MS).toISOString(),
-      },
-    });
-    expect(w.activations).toEqual([{ companyId: a.companyId, planCode: "STARTER", periodDays: 30 }]);
-    expect(w.checkouts).toHaveLength(1);
-    expect(w.checkouts[0]).toMatchObject({
-      companyId: a.companyId,
-      amountMinor: PLANS.find((plan) => plan.code === "STARTER")?.monthlyPriceMinor,
-      currency: "UZS",
-    });
-    expect(w.checkouts[0]?.reference.startsWith(`${a.companyId}-STARTER-`)).toBe(true);
-
-    const other = await getSubscription(w, b.ownerId);
-    expect(other.body).toMatchObject({ subscription: { planCode: "TRIAL", status: "TRIAL" } });
-  });
-
-  it("ignores a companyId in the body: the session decides", async () => {
-    const { w, a, b } = setup();
-    const result = await send(w, handleActivatePlan, "POST", "/api/billing/subscription", a.ownerId, {
-      planCode: "BUSINESS",
-      companyId: b.companyId,
-    });
-    expect(result.status).toBe(200);
-    expect(w.activations.map((entry) => entry.companyId)).toEqual([a.companyId]);
-    expect(w.checkouts.map((entry) => entry.companyId)).toEqual([a.companyId]);
-  });
-
-  it("refuses the trial plan and the enterprise plan before any checkout", async () => {
+  it("never activates a plan directly, even with the stub on", async () => {
     const { w, a } = setup();
-    const enterprise = await buyPlan(w, a.ownerId, "ENTERPRISE");
-    expect(enterprise.status).toBe(409);
-    expect(enterprise.body).toEqual({ error: { code: "PLAN_NOT_PURCHASABLE", planCode: "ENTERPRISE", contact: true } });
-    const trial = await buyPlan(w, a.ownerId, "TRIAL");
-    expect(trial.status).toBe(409);
+    const result = await buyPlan(w, a.ownerId, "STARTER");
+    expect(result.status).toBe(409);
+    expect(result.body).toEqual({ error: { code: "PLAN_CHANGE_REQUIRES_APPROVAL" } });
     expect(w.checkouts).toHaveLength(0);
     expect(w.activations).toHaveLength(0);
-  });
-
-  it("rejects an unknown plan code", async () => {
-    const { w, a } = setup();
-    const result = await buyPlan(w, a.ownerId, "FREE");
-    expect(result.status).toBe(400);
-    expect(result.body).toMatchObject({ error: { code: "VALIDATION_FAILED" } });
-  });
-
-  it("refuses the stub outside development, before any checkout", async () => {
-    const { w, a } = setup({ allowStubActivation: false });
-    const result = await buyPlan(w, a.ownerId, "STARTER");
-    expect(result.status).toBe(403);
-    expect(result.body).toEqual({ error: { code: "STUB_NOT_ALLOWED" } });
-    expect(w.checkouts).toHaveLength(0);
-    expect(w.activations).toHaveLength(0);
-  });
-
-  it("answers 503 and activates nothing while the live provider is not configured", async () => {
-    const { w, a } = setup({ allowStubActivation: false, payments: createLiveCardProvider() });
-    const result = await buyPlan(w, a.ownerId, "STARTER");
-    expect(result.status).toBe(503);
-    expect(result.body).toEqual({
-      error: { code: "PAYMENT_PROVIDER_UNAVAILABLE", reason: "LIVE_PAYMENT_PROVIDER_NOT_CONFIGURED" },
-    });
-    expect(w.activations).toHaveLength(0);
-  });
-
-  it("answers 202 with the checkout page and activates nothing while a payment is pending", async () => {
-    const pending: CardPaymentProvider = {
-      name: "live",
-      async createCheckout() {
-        return {
-          ok: true,
-          providerReference: "ref-1",
-          status: "PENDING",
-          checkoutUrl: "https://checkout.example.test/session/1",
-        };
-      },
-    };
-    const { w, a } = setup({ allowStubActivation: false, payments: pending });
-    const result = await buyPlan(w, a.ownerId, "STARTER");
-    expect(result.status).toBe(202);
-    expect(result.body).toEqual({ status: "PENDING", checkoutUrl: "https://checkout.example.test/session/1" });
-    expect(w.activations).toHaveLength(0);
-    const state = await getSubscription(w, a.ownerId);
-    expect(state.body).toMatchObject({ subscription: { status: "TRIAL" } });
-  });
-
-  it("takes no payment from a company without a subscription", async () => {
-    const { w, a } = setup();
-    w.ent.clearSubscription(a.companyId);
-    const result = await buyPlan(w, a.ownerId, "STARTER");
-    expect(result.status).toBe(402);
-    expect(result.body).toEqual({ error: { code: "NO_SUBSCRIPTION", upgrade: true } });
-    expect(w.checkouts).toHaveLength(0);
-  });
-
-  it("lets an expired company buy a plan: billing is never blocked by read-only", async () => {
-    const { w, a } = setup();
-    w.ent.setSubscription(a.companyId, { status: "EXPIRED" });
-    const result = await buyPlan(w, a.ownerId, "BUSINESS");
-    expect(result.status).toBe(200);
-    expect(result.body).toMatchObject({ subscription: { status: "ACTIVE", readOnly: false, planCode: "BUSINESS" } });
   });
 });
 
@@ -307,32 +201,20 @@ describe("add-ons", () => {
     });
   });
 
-  it("activates and deactivates through the stub", async () => {
+  it("never activates an add-on directly", async () => {
     const { w, a } = setup();
-    const on = await addOnAction(w, a.ownerId, "GPS", "activate");
-    expect(on.status).toBe(200);
-    expect(addOnOf(on.body, "GPS")?.state).toBe("ACTIVE");
+    const result = await addOnAction(w, a.ownerId, "GPS", "activate");
+    expect(result.status).toBe(409);
+    expect(result.body).toEqual({ error: { code: "PLAN_CHANGE_REQUIRES_APPROVAL" } });
+    expect(addOnOf((await getAddOns(w, a.ownerId)).body, "GPS")?.state).toBe("AVAILABLE");
+  });
 
-    const again = await addOnAction(w, a.ownerId, "GPS", "activate");
-    expect(again.status).toBe(409);
-    expect(again.body).toMatchObject({ error: { code: "ALREADY_ACTIVE" } });
-
+  it("still lets a company turn its own add-on off", async () => {
+    const { w, a } = setup();
+    w.ent.grantAddOn(a.companyId, "GPS", null);
     const off = await addOnAction(w, a.ownerId, "GPS", "deactivate");
     expect(off.status).toBe(200);
     expect(addOnOf(off.body, "GPS")?.state).toBe("AVAILABLE");
-
-    const offAgain = await addOnAction(w, a.ownerId, "GPS", "deactivate");
-    expect(offAgain.status).toBe(409);
-    expect(offAgain.body).toMatchObject({ error: { code: "NOT_ACTIVE" } });
-  });
-
-  it("refuses the stub outside development", async () => {
-    const { w, a } = setup({ allowStubActivation: false });
-    const result = await addOnAction(w, a.ownerId, "GPS", "activate");
-    expect(result.status).toBe(403);
-    expect(result.body).toEqual({ error: { code: "STUB_NOT_ALLOWED" } });
-    const list = await getAddOns(w, a.ownerId);
-    expect(addOnOf(list.body, "GPS")?.state).toBe("AVAILABLE");
   });
 
   it("rejects an unknown add-on code or action", async () => {
@@ -343,13 +225,10 @@ describe("add-ons", () => {
 
   it("keeps company A's add-ons away from company B", async () => {
     const { w, a, b } = setup();
-    await addOnAction(w, a.ownerId, "GPS", "activate");
-    const forB = await getAddOns(w, b.ownerId);
-    expect(addOnOf(forB.body, "GPS")?.state).toBe("AVAILABLE");
-    const deactivateForB = await addOnAction(w, b.ownerId, "GPS", "deactivate");
-    expect(deactivateForB.status).toBe(409);
-    const forA = await getAddOns(w, a.ownerId);
-    expect(addOnOf(forA.body, "GPS")?.state).toBe("ACTIVE");
+    w.ent.grantAddOn(a.companyId, "GPS", null);
+    expect(addOnOf((await getAddOns(w, b.ownerId)).body, "GPS")?.state).toBe("AVAILABLE");
+    expect((await addOnAction(w, b.ownerId, "GPS", "deactivate")).status).toBe(409);
+    expect(addOnOf((await getAddOns(w, a.ownerId)).body, "GPS")?.state).toBe("ACTIVE");
   });
 });
 

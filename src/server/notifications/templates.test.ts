@@ -18,6 +18,8 @@ const SAMPLES: AnyEvent[] = [
   },
   { type: "INVOICE_OVERDUE", companyId: "c", payload: { invoiceId: "i", number: "INV-7", clientName: "Mijoz", daysOverdue: 9 } },
   { type: "SUBSCRIPTION_ENDING", companyId: "c", payload: { endsOn: "2026-12-30", daysLeft: 23 } },
+  { type: "PLAN_REQUEST_DECIDED", companyId: "c", payload: { approved: true, reason: null } },
+  { type: "PLAN_REQUEST_DECIDED", companyId: "c", payload: { approved: false, reason: "No payment" } },
 ];
 
 const LOCALES: AppLocale[] = ["uz", "ru", "en"];

@@ -20,9 +20,16 @@ import {
 import { fillTemplate } from "@/lib/i18n/auth-messages";
 import type { BillingMessages } from "@/lib/i18n/billing-messages";
 import type { AppLocale } from "@/lib/i18n/locales";
+import type { PlanRequestMessages } from "@/lib/i18n/plan-request-messages";
+import { PlanRequestForm, type Draft } from "./plan-request-form";
 
 type LoadState = "loading" | "ready" | "forbidden" | "error";
-type RequestTarget = { kind: "ADDON"; code: string; name: string } | { kind: "ENTERPRISE" };
+type RequestTarget = { kind: "ENTERPRISE" };
+interface LatestRequest {
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  addOns: string[];
+  decisionReason: string | null;
+}
 type Notice = { kind: "ok" | "error"; text: string } | null;
 
 const JSON_HEADERS = { "content-type": "application/json" };
@@ -40,13 +47,14 @@ async function readJson(response: Response): Promise<unknown> {
   return response.json().catch(() => null);
 }
 
-export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLocale }) {
+export function BillingClient({ m, t, locale }: { m: BillingMessages; t: PlanRequestMessages; locale: AppLocale }) {
   const [state, setState] = useState<LoadState>("loading");
   const [data, setData] = useState<SubscriptionResponse | null>(null);
   const [addOns, setAddOns] = useState<AddOnsResponse | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const [latest, setLatest] = useState<LatestRequest | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [target, setTarget] = useState<RequestTarget | null>(null);
   const [contactName, setContactName] = useState("");
   const [contactPhone, setContactPhone] = useState("");
@@ -54,20 +62,22 @@ export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLo
 
   const load = useCallback(async () => {
     try {
-      const [subscription, list] = await Promise.all([
+      const [subscription, list, requests] = await Promise.all([
         fetch("/api/billing/subscription", { cache: "no-store" }),
         fetch("/api/billing/addons", { cache: "no-store" }),
+        fetch("/api/billing/plan-requests", { cache: "no-store" }),
       ]);
       if (subscription.status === 403 || list.status === 403) {
         setState("forbidden");
         return;
       }
-      if (!subscription.ok || !list.ok) {
+      if (!subscription.ok || !list.ok || !requests.ok) {
         setState("error");
         return;
       }
       setData((await subscription.json()) as SubscriptionResponse);
       setAddOns((await list.json()) as AddOnsResponse);
+      setLatest(((await requests.json()) as { request: LatestRequest | null }).request);
       setState("ready");
     } catch {
       setState("error");
@@ -92,32 +102,27 @@ export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLo
     }
   }
 
-  async function buyPlan(planCode: string) {
-    setCheckoutUrl(null);
-    const response = await post("/api/billing/subscription", { planCode }, `plan-${planCode}`);
+  async function sendPlanRequest(body: { planCode: string | null; addOns: string[]; note: string }) {
+    const response = await post("/api/billing/plan-requests", body, "plan-request");
     if (response === null) return;
-    if (response.status === 202) {
-      const body = (await readJson(response)) as { checkoutUrl: string | null } | null;
-      setCheckoutUrl(body?.checkoutUrl ?? null);
-      setNotice({ kind: "ok", text: m["plans.pending"] });
-      return;
-    }
     if (!response.ok) {
-      setNotice({ kind: "error", text: errorText(m, await readJson(response)) });
+      const data = (await readJson(response)) as { error?: { code?: string } } | null;
+      const text = data?.error?.code === "PLAN_REQUEST_PENDING" ? t["apiError.PLAN_REQUEST_PENDING"] : errorText(m, data);
+      setNotice({ kind: "error", text });
       return;
     }
-    setNotice({ kind: "ok", text: m["plans.activated"] });
+    setDraft(null);
     await load();
   }
 
-  async function changeAddOn(code: string, action: "activate" | "deactivate") {
-    const response = await post("/api/billing/addons", { code, action }, `addon-${code}`);
+  async function deactivate(code: string) {
+    const response = await post("/api/billing/addons", { code, action: "deactivate" }, `addon-${code}`);
     if (response === null) return;
     if (!response.ok) {
       setNotice({ kind: "error", text: errorText(m, await readJson(response)) });
       return;
     }
-    setNotice({ kind: "ok", text: action === "activate" ? m["addons.activated"] : m["addons.deactivated"] });
+    setNotice({ kind: "ok", text: m["addons.deactivated"] });
     await load();
   }
 
@@ -130,7 +135,7 @@ export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLo
     event.preventDefault();
     if (target === null) return;
     const common = { contactName, contactPhone, note };
-    const body = target.kind === "ADDON" ? { kind: "ADDON", code: target.code, ...common } : { kind: "ENTERPRISE", ...common };
+    const body = { kind: target.kind, ...common };
     const response = await post("/api/billing/request", body, "request");
     if (response === null) return;
     if (!response.ok) {
@@ -164,6 +169,8 @@ export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLo
   const usage = data.usage;
   const periodEnd = subscription === null ? null : (subscription.trialEndsAt ?? subscription.currentPeriodEnd);
   const currentPlan = data.plans.find((plan) => plan.current);
+  const pending = latest?.status === "PENDING";
+  const addOnOptions = addOns.addOns.filter((addOn) => addOn.state === "AVAILABLE" || addOn.state === "REQUESTED");
 
   return (
     <div className="space-y-6" data-testid="billing">
@@ -187,12 +194,15 @@ export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLo
           data-kind={notice.kind}
           className="rounded-lg border border-line bg-surface px-4 py-3 text-sm"
         >
-          {notice.text}{" "}
-          {checkoutUrl !== null && notice.kind === "ok" && (
-            <a href={checkoutUrl} className="font-semibold underline underline-offset-2" rel="noopener noreferrer">
-              {m["plans.openCheckout"]}
-            </a>
-          )}
+          {notice.text}
+        </p>
+      )}
+
+      {latest !== null && (
+        <p role="status" data-testid="plan-request-status" data-status={latest.status} className="rounded-2xl border border-line bg-surface p-4 text-sm">
+          {latest.status === "REJECTED"
+            ? fillTemplate(t["status.REJECTED"], { reason: latest.decisionReason ?? "-" })
+            : t[`status.${latest.status}`]}
         </p>
       )}
 
@@ -279,10 +289,10 @@ export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLo
                     type="button"
                     data-testid={`plan-action-${plan.code}`}
                     className={PRIMARY_BUTTON}
-                    disabled={busy !== null}
-                    onClick={() => void buyPlan(plan.code)}
+                    disabled={busy !== null || pending}
+                    onClick={() => setDraft({ planCode: plan.code, planName: plan.name, addOns: [] })}
                   >
-                    {busy === `plan-${plan.code}` ? m["plans.processing"] : action === "renew" ? m["plans.renew"] : m["plans.choose"]}
+                    {action === "renew" ? m["plans.renew"] : m["plans.choose"]}
                   </button>
                 ) : null}
                 {action === "contact" ? (
@@ -305,20 +315,22 @@ export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLo
         <h2 id="billing-addons-title" className="text-lg font-semibold">
           {m["addons.title"]}
         </h2>
-        {!addOns.stubActivation && <p className="text-sm text-muted">{m["addons.stubNote"]}</p>}
         <ul className="grid gap-4 md:grid-cols-2">
           {addOns.addOns.map((addOn) => {
-            const flags = addOnActions(addOn, addOns.stubActivation);
+            const flags = addOnActions(addOn, false);
+            const requested = pending && latest.addOns.includes(addOn.code);
+            const shown = requested ? "REQUESTED" : addOn.state;
+            const requestable = !pending && (addOn.state === "AVAILABLE" || addOn.state === "REQUESTED");
             return (
               <li key={addOn.code} data-testid={`addon-${addOn.code}`} className={CARD_CLASS}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-semibold">{addOn.name}</h3>
                   <span
                     data-testid={`addon-state-${addOn.code}`}
-                    data-state={addOn.state}
+                    data-state={shown}
                     className="rounded-full border border-line px-2.5 py-1 text-xs font-medium"
                   >
-                    {addOnStateLabel(m, addOn.state)}
+                    {addOnStateLabel(m, shown)}
                   </span>
                 </div>
                 <p className="text-sm font-semibold">
@@ -328,25 +340,14 @@ export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLo
                   <p className="text-sm text-muted">{fillTemplate(m["addons.until"], { date: formatDate(addOn.activeUntil, locale) })}</p>
                 )}
                 <div className="flex flex-wrap gap-2">
-                  {flags.request && (
+                  {requestable && (
                     <button
                       type="button"
                       data-testid={`addon-request-${addOn.code}`}
                       className={BUTTON}
-                      onClick={() => openRequest({ kind: "ADDON", code: addOn.code, name: addOn.name })}
+                      onClick={() => setDraft({ planCode: null, planName: null, addOns: [addOn.code] })}
                     >
                       {m["addons.request"]}
-                    </button>
-                  )}
-                  {flags.activate && (
-                    <button
-                      type="button"
-                      data-testid={`addon-activate-${addOn.code}`}
-                      className={PRIMARY_BUTTON}
-                      disabled={busy !== null}
-                      onClick={() => void changeAddOn(addOn.code, "activate")}
-                    >
-                      {m["addons.activate"]}
                     </button>
                   )}
                   {flags.deactivate && (
@@ -355,7 +356,7 @@ export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLo
                       data-testid={`addon-deactivate-${addOn.code}`}
                       className={BUTTON}
                       disabled={busy !== null}
-                      onClick={() => void changeAddOn(addOn.code, "deactivate")}
+                      onClick={() => void deactivate(addOn.code)}
                     >
                       {m["addons.deactivate"]}
                     </button>
@@ -367,10 +368,26 @@ export function BillingClient({ m, locale }: { m: BillingMessages; locale: AppLo
         </ul>
       </section>
 
+      {draft !== null && !pending && (
+        <PlanRequestForm
+          key={`${draft.planCode}-${draft.addOns.join()}`}
+          t={t}
+          draft={draft}
+          options={addOnOptions.filter((option) => {
+            const plan = data.plans.find((entry) => entry.code === draft.planCode);
+            const feature = option.code === "API_ACCESS" ? "apiAccess" : option.code.toLowerCase();
+            return plan?.features[feature] !== true;
+          })}
+          busy={busy !== null}
+          onSubmit={(body) => void sendPlanRequest(body)}
+          onCancel={() => setDraft(null)}
+        />
+      )}
+
       {target !== null && (
         <form onSubmit={(event) => void submitRequest(event)} data-testid="request-form" className={CARD_CLASS}>
           <h2 className="text-lg font-semibold">
-            {target.kind === "ADDON" ? fillTemplate(m["request.addonTitle"], { name: target.name }) : m["request.enterpriseTitle"]}
+            {m["request.enterpriseTitle"]}
           </h2>
           <label className="flex flex-col gap-1 text-sm">
             <span className="font-medium">{m["request.name"]}</span>

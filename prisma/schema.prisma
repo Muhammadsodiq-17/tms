@@ -259,6 +259,7 @@ model Company {
   smsLogs                 SmsLog[]
   auditLogs               AuditLog[]
   addOnLeads              AddOnLead[]
+  planChangeRequests      PlanChangeRequest[]
 
   @@index([isActive])
 }
@@ -1288,6 +1289,33 @@ enum LeadStatus {
   NEW
   CONTACTED
   CLOSED
+}
+
+enum PlanRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model PlanChangeRequest {
+  id             String            @id @default(cuid())
+  companyId      String
+  requestedById  String
+  planCode       String? // null: add-ons only, the plan stays
+  addOns         AddOnCode[]
+  note           String?
+  status         PlanRequestStatus @default(PENDING)
+  openKey        String?           @unique // companyId while PENDING, else null: one open request per company
+  decisionReason String?
+  decidedById    String?
+  decidedAt      DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, createdAt])
+  @@index([status, createdAt])
 }
 
 model AddOnLead {

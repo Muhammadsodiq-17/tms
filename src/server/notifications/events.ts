@@ -10,6 +10,7 @@ export const EVENT_TYPES = [
   "MAINTENANCE_DUE",
   "INVOICE_OVERDUE",
   "SUBSCRIPTION_ENDING",
+  "PLAN_REQUEST_DECIDED",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -36,6 +37,7 @@ export interface PayloadMap {
   };
   INVOICE_OVERDUE: { invoiceId: string; number: string; clientName: string; daysOverdue: number };
   SUBSCRIPTION_ENDING: { endsOn: string; daysLeft: number };
+  PLAN_REQUEST_DECIDED: { approved: boolean; reason: string | null };
 }
 
 export interface CustomerContact {
@@ -68,6 +70,7 @@ export const EVENT_DEFS: Readonly<Record<EventType, EventDef>> = {
   MAINTENANCE_DUE: { area: "VEHICLES", roles: ["OWNER", "MANAGER", "DISPATCHER"], customerSms: false },
   INVOICE_OVERDUE: { area: "FINANCE", roles: ["OWNER", "MANAGER", "ACCOUNTANT"], customerSms: false },
   SUBSCRIPTION_ENDING: { area: "SETTINGS", roles: ["OWNER"], customerSms: false },
+  PLAN_REQUEST_DECIDED: { area: "SETTINGS", roles: ["OWNER"], customerSms: false },
 };
 
 export function orderIdOf(event: AnyEvent): string | null {
@@ -102,6 +105,7 @@ export function eventData(event: AnyEvent): Record<string, string | number | nul
     case "INVOICE_OVERDUE":
       return { invoiceId: event.payload.invoiceId };
     case "SUBSCRIPTION_ENDING":
+    case "PLAN_REQUEST_DECIDED":
       return {};
   }
 }
